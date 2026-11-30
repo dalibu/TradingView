@@ -38,6 +38,7 @@ adxRise   = input.float(2.0, "Рост ADX за 2 свечи, пунктов", s
 requireDI = input.bool(false, "Направление по DI (CALL при +DI > -DI, PUT при -DI > +DI)", group="Тренд / флэт")
 skipFlat  = input.bool(true, "Пропускать входы на флэте", group="Тренд / флэт")
 pendBars  = input.int(10, "Отложенный вход: сигнал на флэте живёт N свечей (0 = выкл.)", minval=0, group="Тренд / флэт")
+retryRej  = input.bool(true, "Сигналы, отклонённые по качеству, ждут повторной попытки (как отложенные)", group="Тренд / флэт")
 showBg    = input.bool(true, "Подсвечивать флэт серым фоном", group="Тренд / флэт")
 
 // ── Подтверждение входа
@@ -458,6 +459,9 @@ if longRaw
         if not qualLongOk
             rejLong := true
             nRej += 1
+            if retryRej
+                pendDir := 1
+                pendBar := bar_index
         else if useBrkConf
             confDir := 1
             confBar := bar_index
@@ -481,6 +485,9 @@ else if shortRaw
         if not qualShortOk
             rejShort := true
             nRej += 1
+            if retryRej
+                pendDir := -1
+                pendBar := bar_index
         else if useBrkConf
             confDir := -1
             confBar := bar_index
@@ -525,7 +532,7 @@ if confDir != 0 and not waitLong and not waitShort and not evLong and not evShor
             nConfDone += 1
 
 // Отложенный вход после выхода из флэта
-if pendDir != 0 and not skippedLong and not skippedShort and not evLong and not evShort
+if pendDir != 0 and not skippedLong and not skippedShort and not rejLong and not rejShort and not evLong and not evShort
     bool pendStale = pendBars == 0 or bar_index - pendBar > pendBars or not canTrade
     if pendDir == 1
         if pendStale or ema1 <= vwap
@@ -632,7 +639,7 @@ plotshape(rejShort and not selBusy,  "Отклонён PUT (качество)", 
 plotshape(skippedLong and not selBusy,  "Пропуск CALL (флэт)", style=shape.circle, location=location.belowbar, color=color.new(color.gray, 20), size=size.tiny)
 plotshape(skippedShort and not selBusy, "Пропуск PUT (флэт)",  style=shape.circle, location=location.abovebar, color=color.new(color.gray, 20), size=size.tiny)
 
-bgcolor(showBg and useFlat and inRTH and not isTrendEff ? color.new(color.gray, 88) : na, title="Флэт")
+bgcolor(showBg and useFlat and inRTH and not (isTrendEff or brkUp or brkDn) ? color.new(color.gray, 88) : na, title="Флэт")
 
 // Уровни SL/TP выбранного варианта
 bool selOpenNow = array.get(aOpen, selIdx)
