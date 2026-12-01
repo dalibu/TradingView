@@ -1,5 +1,5 @@
 //@version=6
-indicator("EMA 9 + VWAP Cross v17 (SL/TP + статистика)", overlay=true, max_labels_count=500, max_lines_count=500)
+indicator("EMA 9 + VWAP Cross v17 (SL/TP + статистика)", overlay=true, max_labels_count=500, max_lines_count=500, max_boxes_count=500)
 
 // ═════════════════════════ НАСТРОЙКИ ═════════════════════════
 // ── EMA / VWAP
@@ -26,6 +26,41 @@ bandMult2 = input.float(2.0, "σ ×", minval=0.1, step=0.25, inline="b2a", group
 bandCol2  = input.color(#FFB74D, "", inline="b2b", group=grpBd)
 bandW2    = input.int(1, "Толщина", minval=1, maxval=5, inline="b2b", group=grpBd)
 bandSty2  = input.string("Пунктир", "", options=["Сплошная", "Пунктир", "Точки"], inline="b2b", group=grpBd)
+
+// ── Зоны сессий (kill zones)
+grpZ = "Зоны сессий (kill zones)"
+zKeep     = input.int(5, "Сколько последних дней рисовать", minval=1, maxval=250, group=grpZ)
+zShowName = input.bool(true, "Подписи зон (над прямоугольником)", group=grpZ)
+zEn1   = input.bool(true, "Зона 1", inline="z1a", group=grpZ)
+zName1 = input.string("ASIA", "", inline="z1a", group=grpZ)
+zSess1 = input.string("2000-0200", "Время", inline="z1b", group=grpZ, tooltip="Формат ЧЧММ-ЧЧММ. Часовой пояс задаётся справа и свой у каждой зоны, например Europe/Berlin или America/New_York.")
+zTz1   = input.string("America/New_York", "", inline="z1b", group=grpZ)
+zCol1  = input.color(#FDD835, "Цвет", inline="z1c", group=grpZ)
+zInt1  = input.int(15, "Интенсивность, %", minval=1, maxval=100, inline="z1c", group=grpZ)
+zEn2   = input.bool(true, "Зона 2", inline="z2a", group=grpZ)
+zName2 = input.string("EU", "", inline="z2a", group=grpZ)
+zSess2 = input.string("0800-1100", "Время", inline="z2b", group=grpZ)
+zTz2   = input.string("Europe/Berlin", "", inline="z2b", group=grpZ)
+zCol2  = input.color(#2962FF, "Цвет", inline="z2c", group=grpZ)
+zInt2  = input.int(15, "Интенсивность, %", minval=1, maxval=100, inline="z2c", group=grpZ)
+zEn3   = input.bool(true, "Зона 3", inline="z3a", group=grpZ)
+zName3 = input.string("NY Data", "", inline="z3a", group=grpZ)
+zSess3 = input.string("0815-0845", "Время", inline="z3b", group=grpZ)
+zTz3   = input.string("America/New_York", "", inline="z3b", group=grpZ)
+zCol3  = input.color(#FF9800, "Цвет", inline="z3c", group=grpZ)
+zInt3  = input.int(15, "Интенсивность, %", minval=1, maxval=100, inline="z3c", group=grpZ)
+zEn4   = input.bool(true, "Зона 4", inline="z4a", group=grpZ)
+zName4 = input.string("NY AM", "", inline="z4a", group=grpZ)
+zSess4 = input.string("0930-1100", "Время", inline="z4b", group=grpZ)
+zTz4   = input.string("America/New_York", "", inline="z4b", group=grpZ)
+zCol4  = input.color(#26A69A, "Цвет", inline="z4c", group=grpZ)
+zInt4  = input.int(15, "Интенсивность, %", minval=1, maxval=100, inline="z4c", group=grpZ)
+zEn5   = input.bool(false, "Зона 5", inline="z5a", group=grpZ)
+zName5 = input.string("Зона 5", "", inline="z5a", group=grpZ)
+zSess5 = input.string("1300-1400", "Время", inline="z5b", group=grpZ)
+zTz5   = input.string("America/New_York", "", inline="z5b", group=grpZ)
+zCol5  = input.color(#9E9E9E, "Цвет", inline="z5c", group=grpZ)
+zInt5  = input.int(15, "Интенсивность, %", minval=1, maxval=100, inline="z5c", group=grpZ)
 
 // ── Сессия
 sessStr  = input.string("0930-1600", "Сессия", group="Сессия")
@@ -780,6 +815,50 @@ if showLines
         tLine := line.new(bar_index, close, bar_index, close, color=evLong ? colCall : colPut, width=lineW, style=lineSty)
     else if selOpenNow and not na(tLine)
         line.set_xy2(tLine, bar_index, close)
+
+// ═════════════════════════ ЗОНЫ СЕССИЙ (kill zones) ═════════════════════════
+// Прямоугольник от минимума до максимума цены внутри окна; растёт, пока окно открыто.
+// Подпись стоит над прямоугольником, у его левого края.
+bool inZ1 = not na(time(timeframe.period, zSess1, zTz1))
+bool inZ2 = not na(time(timeframe.period, zSess2, zTz2))
+bool inZ3 = not na(time(timeframe.period, zSess3, zTz3))
+bool inZ4 = not na(time(timeframe.period, zSess4, zTz4))
+bool inZ5 = not na(time(timeframe.period, zSess5, zTz5))
+array<bool>   zEnA = array.from(zEn1, zEn2, zEn3, zEn4, zEn5)
+array<bool>   zInA = array.from(inZ1, inZ2, inZ3, inZ4, inZ5)
+array<string> zNmA = array.from(zName1, zName2, zName3, zName4, zName5)
+array<color>  zClA = array.from(zCol1, zCol2, zCol3, zCol4, zCol5)
+array<int>    zItA = array.from(zInt1, zInt2, zInt3, zInt4, zInt5)
+var array<box>   zBox = array.new<box>(5, na)
+var array<label> zLbl = array.new<label>(5, na)
+var array<bool>  zWas = array.new<bool>(5, false)
+
+bool zRecent = timenow - time <= zKeep * 86400000
+for z = 0 to 4
+    bool zin = array.get(zInA, z)
+    bool zwas = array.get(zWas, z)
+    if array.get(zEnA, z) and zin
+        box zb = array.get(zBox, z)
+        if not zwas or na(zb)
+            if zRecent
+                color zbase = array.get(zClA, z)
+                int ztr = 100 - array.get(zItA, z)
+                box nb = box.new(bar_index, high, bar_index, low, border_color=color.new(zbase, 50), border_width=1, bgcolor=color.new(zbase, ztr))
+                array.set(zBox, z, nb)
+                if zShowName
+                    label nl = label.new(bar_index, high, array.get(zNmA, z), style=label.style_label_lower_left, color=color.new(color.white, 100), textcolor=tFg, size=size.small)
+                    array.set(zLbl, z, nl)
+        else
+            box.set_top(zb, math.max(box.get_top(zb), high))
+            box.set_bottom(zb, math.min(box.get_bottom(zb), low))
+            box.set_right(zb, bar_index)
+            label zl = array.get(zLbl, z)
+            if not na(zl)
+                label.set_y(zl, box.get_top(zb))
+    else if zwas
+        array.set(zBox, z, na)
+        array.set(zLbl, z, na)
+    array.set(zWas, z, zin)
 
 // ═════════════════════════ ТАБЛИЦЫ ═════════════════════════
 f_pos(string s) =>
