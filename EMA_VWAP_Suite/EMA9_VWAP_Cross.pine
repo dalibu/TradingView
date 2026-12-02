@@ -32,25 +32,25 @@ grpZ = "Зоны сессий (kill zones)"
 zKeep     = input.int(5, "Сколько последних дней рисовать", minval=1, maxval=250, group=grpZ)
 zShowName = input.bool(true, "Подписи зон (над прямоугольником)", group=grpZ)
 zEn1   = input.bool(true, "Зона 1", inline="z1a", group=grpZ)
-zName1 = input.string("ASIA", "", inline="z1a", group=grpZ)
-zSess1 = input.string("2000-0200", "Время", inline="z1b", group=grpZ, tooltip="Формат ЧЧММ-ЧЧММ. Часовой пояс задаётся справа и свой у каждой зоны, например Europe/Berlin или America/New_York.")
+zName1 = input.string("Азия", "", inline="z1a", group=grpZ)
+zSess1 = input.string("2200-0000", "Время", inline="z1b", group=grpZ, tooltip="Формат ЧЧММ-ЧЧММ. Часовой пояс задаётся справа и свой у каждой зоны, например Europe/Berlin или America/New_York.")
 zTz1   = input.string("America/New_York", "", inline="z1b", group=grpZ)
 zCol1  = input.color(#FDD835, "Цвет", inline="z1c", group=grpZ)
 zInt1  = input.int(15, "Интенсивность, %", minval=1, maxval=100, inline="z1c", group=grpZ)
 zEn2   = input.bool(true, "Зона 2", inline="z2a", group=grpZ)
-zName2 = input.string("EU", "", inline="z2a", group=grpZ)
+zName2 = input.string("Европа", "", inline="z2a", group=grpZ)
 zSess2 = input.string("0800-1100", "Время", inline="z2b", group=grpZ)
 zTz2   = input.string("Europe/Berlin", "", inline="z2b", group=grpZ)
 zCol2  = input.color(#2962FF, "Цвет", inline="z2c", group=grpZ)
 zInt2  = input.int(15, "Интенсивность, %", minval=1, maxval=100, inline="z2c", group=grpZ)
 zEn3   = input.bool(true, "Зона 3", inline="z3a", group=grpZ)
-zName3 = input.string("NY Data", "", inline="z3a", group=grpZ)
+zName3 = input.string("NY news", "", inline="z3a", group=grpZ)
 zSess3 = input.string("0815-0845", "Время", inline="z3b", group=grpZ)
 zTz3   = input.string("America/New_York", "", inline="z3b", group=grpZ)
 zCol3  = input.color(#FF9800, "Цвет", inline="z3c", group=grpZ)
 zInt3  = input.int(15, "Интенсивность, %", minval=1, maxval=100, inline="z3c", group=grpZ)
 zEn4   = input.bool(true, "Зона 4", inline="z4a", group=grpZ)
-zName4 = input.string("NY AM", "", inline="z4a", group=grpZ)
+zName4 = input.string("NY open", "", inline="z4a", group=grpZ)
 zSess4 = input.string("0930-1100", "Время", inline="z4b", group=grpZ)
 zTz4   = input.string("America/New_York", "", inline="z4b", group=grpZ)
 zCol4  = input.color(#26A69A, "Цвет", inline="z4c", group=grpZ)
@@ -61,6 +61,18 @@ zSess5 = input.string("1300-1400", "Время", inline="z5b", group=grpZ)
 zTz5   = input.string("America/New_York", "", inline="z5b", group=grpZ)
 zCol5  = input.color(#9E9E9E, "Цвет", inline="z5c", group=grpZ)
 zInt5  = input.int(15, "Интенсивность, %", minval=1, maxval=100, inline="z5c", group=grpZ)
+
+// ── Старшие таймфреймы (подтверждение тренда)
+grpM = "Старшие таймфреймы (подтверждение тренда)"
+showMtf   = input.bool(true, "Показывать в таблице", group=grpM)
+mtfMethod = input.string("Цена vs EMA", "Критерий тренда", options=["Цена vs EMA", "Цена vs EMA и наклон EMA"], group=grpM, tooltip="Берётся последняя ЗАКРЫТАЯ свеча старшего таймфрейма, поэтому значения не перерисовываются. Выбранный таймфрейм должен быть старше таймфрейма графика.")
+mtfLen    = input.int(21, "Длина EMA на старшем ТФ", minval=2, group=grpM)
+mtfEn1    = input.bool(true, "ТФ 1", inline="m1", group=grpM)
+mtfTf1    = input.timeframe("60", "", inline="m1", group=grpM)
+mtfEn2    = input.bool(true, "ТФ 2", inline="m2", group=grpM)
+mtfTf2    = input.timeframe("240", "", inline="m2", group=grpM)
+mtfEn3    = input.bool(false, "ТФ 3", inline="m3", group=grpM)
+mtfTf3    = input.timeframe("D", "", inline="m3", group=grpM)
 
 // ── Сессия
 sessStr  = input.string("0930-1600", "Сессия", group="Сессия")
@@ -816,6 +828,33 @@ if showLines
     else if selOpenNow and not na(tLine)
         line.set_xy2(tLine, bar_index, close)
 
+// ═════════════════════════ СТАРШИЕ ТАЙМФРЕЙМЫ ═════════════════════════
+// Последняя закрытая свеча старшего ТФ (close[1] и lookahead_on): без перерисовки и без заглядывания вперёд
+f_htf() =>
+    float e = ta.ema(close, mtfLen)
+    [close[1], e[1], e[2]]
+
+[mtfC1, mtfE1, mtfP1] = request.security(syminfo.tickerid, mtfTf1, f_htf(), lookahead=barmerge.lookahead_on)
+[mtfC2, mtfE2, mtfP2] = request.security(syminfo.tickerid, mtfTf2, f_htf(), lookahead=barmerge.lookahead_on)
+[mtfC3, mtfE3, mtfP3] = request.security(syminfo.tickerid, mtfTf3, f_htf(), lookahead=barmerge.lookahead_on)
+
+f_trend(float c, float e, float ep) =>
+    int r = 0
+    if not na(c) and not na(e)
+        if mtfMethod == "Цена vs EMA"
+            r := c > e ? 1 : c < e ? -1 : 0
+        else
+            r := (c > e and e > nz(ep, e)) ? 1 : (c < e and e < nz(ep, e)) ? -1 : 0
+    r
+
+f_tfLbl(string tf) =>
+    int sec = timeframe.in_seconds(tf)
+    sec >= 604800 ? str.tostring(int(sec / 604800)) + "W" : sec >= 86400 ? str.tostring(int(sec / 86400)) + "D" : sec >= 3600 ? str.tostring(int(sec / 3600)) + "H" : str.tostring(int(sec / 60)) + "m"
+
+int mtfS1 = f_trend(mtfC1, mtfE1, mtfP1)
+int mtfS2 = f_trend(mtfC2, mtfE2, mtfP2)
+int mtfS3 = f_trend(mtfC3, mtfE3, mtfP3)
+
 // ═════════════════════════ ЗОНЫ СЕССИЙ (kill zones) ═════════════════════════
 // Прямоугольник от минимума до максимума цены внутри окна; растёт, пока окно открыто.
 // Подпись стоит над прямоугольником, у его левого края.
@@ -877,7 +916,7 @@ f_tp(float x) =>
 f_cell(table t, int c, int r, string txt, color fg, color bg, string al) =>
     table.cell(t, c, r, txt, text_color=fg, bgcolor=bg, text_halign=al, text_size=tSize)
 
-var table tA = table.new(f_pos(posAStr), 4, 10, bgcolor=color.new(color.gray, 100), border_width=1)
+var table tA = table.new(f_pos(posAStr), 4, 11, bgcolor=color.new(color.gray, 100), border_width=1)
 var table tB = table.new(f_pos(posBStr), 7, 7, bgcolor=color.new(color.gray, 100), border_width=1)
 
 if barstate.islast
@@ -946,6 +985,16 @@ if barstate.islast
         f_cell(tA, 0, 9, "Диагностика", tDim, tBg, text.align_left)
         f_cell(tA, 1, 9, diag, tDim, tBg, text.align_left)
         table.merge_cells(tA, 1, 9, 3, 9)
+
+        if showMtf
+            int chartSec = timeframe.in_seconds()
+            bool ok1 = mtfEn1 and timeframe.in_seconds(mtfTf1) > chartSec
+            bool ok2 = mtfEn2 and timeframe.in_seconds(mtfTf2) > chartSec
+            bool ok3 = mtfEn3 and timeframe.in_seconds(mtfTf3) > chartSec
+            f_cell(tA, 0, 10, "Старшие ТФ (тренд)", tDim, tBg, text.align_left)
+            f_cell(tA, 1, 10, ok1 ? f_tfLbl(mtfTf1) + (mtfS1 > 0 ? " ↑" : mtfS1 < 0 ? " ↓" : " —") : "-", mtfS1 > 0 and ok1 ? tPos : mtfS1 < 0 and ok1 ? tNeg : tDim, tBg, text.align_right)
+            f_cell(tA, 2, 10, ok2 ? f_tfLbl(mtfTf2) + (mtfS2 > 0 ? " ↑" : mtfS2 < 0 ? " ↓" : " —") : "-", mtfS2 > 0 and ok2 ? tPos : mtfS2 < 0 and ok2 ? tNeg : tDim, tBg, text.align_right)
+            f_cell(tA, 3, 10, ok3 ? f_tfLbl(mtfTf3) + (mtfS3 > 0 ? " ↑" : mtfS3 < 0 ? " ↓" : " —") : "-", mtfS3 > 0 and ok3 ? tPos : mtfS3 < 0 and ok3 ? tNeg : tDim, tBg, text.align_right)
 
     if showTblB
         array<string> hdr = array.from("Выход", "N", "WR", "ΣR", "R/сд", "PF", "DD")
