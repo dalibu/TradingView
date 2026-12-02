@@ -1,5 +1,5 @@
 //@version=6
-indicator("EMA 9 + VWAP Cross v17 (SL/TP + статистика)", overlay=true, max_labels_count=500, max_lines_count=500, max_boxes_count=500)
+indicator("[ArtiShock] EMA/VWAP Cross", overlay=true, max_labels_count=500, max_lines_count=500, max_boxes_count=500)
 
 // ═════════════════════════ НАСТРОЙКИ ═════════════════════════
 // ── EMA / VWAP
@@ -182,10 +182,12 @@ keepLevels    = input.bool(true, "Оставлять уровни после в�
 showResLbl    = input.bool(true, "Подпись выхода (тип и результат в R)", group="Линии и метки")
 
 // ── Таблицы
-showTblA  = input.bool(true, "Показывать основную статистику", group="Таблицы")
-showTblB  = input.bool(true, "Показывать сравнение вариантов выхода", group="Таблицы")
-posAStr   = input.string("Верх справа", "Положение: основная", options=["Верх справа", "Верх слева", "Низ справа", "Низ слева"], group="Таблицы")
-posBStr   = input.string("Низ справа", "Положение: сравнение", options=["Верх справа", "Верх слева", "Низ справа", "Низ слева"], group="Таблицы")
+showTblC  = input.bool(true, "Показывать таблицу тренда", group="Таблицы", inline="tblC")
+posCStr   = input.string("Верх справа", title="", options=["Верх справа", "Справа по центру", "Низ справа", "Верх слева", "Слева по центру", "Низ слева"], group="Таблицы", inline="tblC")
+showTblA  = input.bool(true, "Показывать основную статистику", group="Таблицы", inline="tblA")
+posAStr   = input.string("Справа по центру", title="", options=["Верх справа", "Справа по центру", "Низ справа", "Верх слева", "Слева по центру", "Низ слева"], group="Таблицы", inline="tblA")
+showTblB  = input.bool(true, "Показывать сравнение вариантов выхода", group="Таблицы", inline="tblB")
+posBStr   = input.string("Низ справа", title="", options=["Верх справа", "Справа по центру", "Низ справа", "Верх слева", "Слева по центру", "Низ слева"], group="Таблицы", inline="tblB")
 themeMode = input.string("Авто", "Тема таблиц", options=["Авто", "Тёмная", "Светлая"], group="Таблицы")
 sizeStr   = input.string("Средний", "Размер текста", options=["Мелкий", "Средний", "Крупный"], group="Таблицы")
 
@@ -921,6 +923,8 @@ f_pos(string s) =>
         "Верх справа" => position.top_right
         "Верх слева"  => position.top_left
         "Низ справа"  => position.bottom_right
+        "Справа по центру" => position.middle_right
+        "Слева по центру"  => position.middle_left
         => position.bottom_left
 
 f_pct(int a, int b) =>
@@ -932,8 +936,9 @@ f_tp(float x) =>
 f_cell(table t, int c, int r, string txt, color fg, color bg, string al) =>
     table.cell(t, c, r, txt, text_color=fg, bgcolor=bg, text_halign=al, text_size=tSize)
 
-var table tA = table.new(f_pos(posAStr), 4, 11, bgcolor=color.new(color.gray, 100), border_width=1)
+var table tA = table.new(f_pos(posAStr), 4, 8, bgcolor=color.new(color.gray, 100), border_width=1)
 var table tB = table.new(f_pos(posBStr), 7, 7, bgcolor=color.new(color.gray, 100), border_width=1)
+var table tC = table.new(f_pos(posCStr), 4, 5, bgcolor=color.new(color.gray, 100), border_width=1)
 
 if barstate.islast
     array<string> names = array.from("EMA " + str.tostring(ema1Len), f_tp(tp1), f_tp(tp2), f_tp(tp3), f_tp(tp4), "Част.")
@@ -953,7 +958,6 @@ if barstate.islast
         float avgL = nl > 0 ? gl / nl : na
         float pf = gl > 0 ? gp / gl : na
         float ex = n > 0 ? sumR / n : na
-        string diag = "ADX " + (adx >= adxThresh ? "да" : "нет") + " | BB " + (bbw > bbwAvg * bbwK ? "да" : "нет") + " | чоп " + str.tostring(chopCnt, "0") + "/" + str.tostring(maxCrossF) + " | пробой " + (brkUp ? "вверх" : brkDn ? "вниз" : "нет")
 
         f_cell(tA, 0, 0, "Выход: " + array.get(names, selIdx) + (costPts > 0 ? "  (издержки учтены)" : ""), tFg, tHead, text.align_center)
         table.merge_cells(tA, 0, 0, 3, 0)
@@ -988,29 +992,42 @@ if barstate.islast
         f_cell(tA, 2, 6, "Флэт n / WR / R", tDim, tBg, text.align_left)
         f_cell(tA, 3, 6, str.tostring(dFN) + " / " + f_pct(dFW, dFN) + " / " + f_sgn(dFS, "0.0"), dFS >= 0 ? tPos : tNeg, tBg, text.align_right)
 
-        f_cell(tA, 0, 7, "Рынок (ADX)", tDim, tBg, text.align_left)
-        f_cell(tA, 1, 7, mkt + " (" + str.tostring(adx, "0.0") + ")", useFlat and isTrendEff ? tPos : tFg, tBg, text.align_right)
-        f_cell(tA, 2, 7, "Цена к EMA " + str.tostring(ema2Len) + "/" + str.tostring(ema3Len), tDim, tBg, text.align_left)
-        f_cell(tA, 3, 7, psE2 + " / " + psE3, (psE2 == "выше" and psE3 == "выше") ? tPos : (psE2 == "ниже" and psE3 == "ниже") ? tNeg : tFg, tBg, text.align_right)
+        f_cell(tA, 0, 7, "Подтв. ждали/вошли/откл.", tDim, tBg, text.align_left)
+        f_cell(tA, 1, 7, str.tostring(nWaitC) + " / " + str.tostring(nConfDone) + " / " + str.tostring(nRej), tFg, tBg, text.align_right)
+        f_cell(tA, 2, 7, "Итого, пункты", tDim, tBg, text.align_left)
+        f_cell(tA, 3, 7, f_sgn(dPts, "0.0###"), dPts >= 0 ? tPos : tNeg, tBg, text.align_right)
 
-        f_cell(tA, 0, 8, "Подтв. ждали/вошли/откл.", tDim, tBg, text.align_left)
-        f_cell(tA, 1, 8, str.tostring(nWaitC) + " / " + str.tostring(nConfDone) + " / " + str.tostring(nRej), tFg, tBg, text.align_right)
-        f_cell(tA, 2, 8, "Итого, пункты", tDim, tBg, text.align_left)
-        f_cell(tA, 3, 8, f_sgn(dPts, "0.0###"), dPts >= 0 ? tPos : tNeg, tBg, text.align_right)
+    if showTblC
+        string diag2 = "ADX " + (adx >= adxThresh ? "да" : "нет") + " | BB " + (bbw > bbwAvg * bbwK ? "да" : "нет") + "\nчоп " + str.tostring(chopCnt, "0") + "/" + str.tostring(maxCrossF) + " | пробой " + (brkUp ? "вверх" : brkDn ? "вниз" : "нет")
+        color mktCol = not useFlat ? tDim : isBullTr ? tPos : isBearTr ? tNeg : tFg
+        f_cell(tC, 0, 0, "Тренд / флэт", tFg, tHead, text.align_center)
+        table.merge_cells(tC, 0, 0, 3, 0)
 
-        f_cell(tA, 0, 9, "Диагностика", tDim, tBg, text.align_left)
-        f_cell(tA, 1, 9, diag, tDim, tBg, text.align_left)
-        table.merge_cells(tA, 1, 9, 3, 9)
+        f_cell(tC, 0, 1, "Рынок (ADX)", tDim, tBg, text.align_left)
+        f_cell(tC, 1, 1, mkt + " (" + str.tostring(adx, "0.0") + ")", mktCol, tBg, text.align_right)
+        table.merge_cells(tC, 1, 1, 3, 1)
+
+        f_cell(tC, 0, 2, "Цена к EMA " + str.tostring(ema2Len) + "/" + str.tostring(ema3Len), tDim, tBg, text.align_left)
+        f_cell(tC, 1, 2, psE2 + " / " + psE3, (psE2 == "выше" and psE3 == "выше") ? tPos : (psE2 == "ниже" and psE3 == "ниже") ? tNeg : tFg, tBg, text.align_right)
+        table.merge_cells(tC, 1, 2, 3, 2)
 
         if showMtf
             int chartSec = timeframe.in_seconds()
             bool ok1 = mtfEn1 and timeframe.in_seconds(mtfTf1) > chartSec
             bool ok2 = mtfEn2 and timeframe.in_seconds(mtfTf2) > chartSec
             bool ok3 = mtfEn3 and timeframe.in_seconds(mtfTf3) > chartSec
-            f_cell(tA, 0, 10, "Старшие ТФ (тренд)", tDim, tBg, text.align_left)
-            f_cell(tA, 1, 10, ok1 ? f_tfLbl(mtfTf1) + (mtfS1 > 0 ? " ↑" : mtfS1 < 0 ? " ↓" : " —") : "-", mtfS1 > 0 and ok1 ? tPos : mtfS1 < 0 and ok1 ? tNeg : tDim, tBg, text.align_right)
-            f_cell(tA, 2, 10, ok2 ? f_tfLbl(mtfTf2) + (mtfS2 > 0 ? " ↑" : mtfS2 < 0 ? " ↓" : " —") : "-", mtfS2 > 0 and ok2 ? tPos : mtfS2 < 0 and ok2 ? tNeg : tDim, tBg, text.align_right)
-            f_cell(tA, 3, 10, ok3 ? f_tfLbl(mtfTf3) + (mtfS3 > 0 ? " ↑" : mtfS3 < 0 ? " ↓" : " —") : "-", mtfS3 > 0 and ok3 ? tPos : mtfS3 < 0 and ok3 ? tNeg : tDim, tBg, text.align_right)
+            f_cell(tC, 0, 3, "Старшие ТФ", tDim, tBg, text.align_left)
+            f_cell(tC, 1, 3, ok1 ? f_tfLbl(mtfTf1) + (mtfS1 > 0 ? " ↑" : mtfS1 < 0 ? " ↓" : " —") : "-", mtfS1 > 0 and ok1 ? tPos : mtfS1 < 0 and ok1 ? tNeg : tDim, tBg, text.align_right)
+            f_cell(tC, 2, 3, ok2 ? f_tfLbl(mtfTf2) + (mtfS2 > 0 ? " ↑" : mtfS2 < 0 ? " ↓" : " —") : "-", mtfS2 > 0 and ok2 ? tPos : mtfS2 < 0 and ok2 ? tNeg : tDim, tBg, text.align_right)
+            f_cell(tC, 3, 3, ok3 ? f_tfLbl(mtfTf3) + (mtfS3 > 0 ? " ↑" : mtfS3 < 0 ? " ↓" : " —") : "-", mtfS3 > 0 and ok3 ? tPos : mtfS3 < 0 and ok3 ? tNeg : tDim, tBg, text.align_right)
+        else
+            f_cell(tC, 0, 3, "Старшие ТФ", tDim, tBg, text.align_left)
+            f_cell(tC, 1, 3, "выкл.", tDim, tBg, text.align_right)
+            table.merge_cells(tC, 1, 3, 3, 3)
+
+        f_cell(tC, 0, 4, "Диагностика", tDim, tBg, text.align_left)
+        f_cell(tC, 1, 4, diag2, tDim, tBg, text.align_left)
+        table.merge_cells(tC, 1, 4, 3, 4)
 
     if showTblB
         array<string> hdr = array.from("Выход", "N", "WR", "ΣR", "R/сд", "PF", "DD")
