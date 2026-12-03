@@ -1040,8 +1040,10 @@ if barstate.islast
         f_cell(tA, 3, 7, f_sgn(dPts, "0.0###"), dPts >= 0 ? tPos : tNeg, tBg, text.align_right)
 
     if showTblC
-        string diag2 = "ADX " + (adx >= adxThresh ? "да" : "нет") + " | BB " + (bbw > bbwAvg * bbwK ? "да" : "нет") + "\nчоп " + str.tostring(chopCnt, "0") + "/" + str.tostring(maxCrossF) + " | пробой " + (brkUp ? "вверх" : brkDn ? "вниз" : "нет")
+        bool adxOk = adx >= adxThresh
+        bool bbOk  = bbw > bbwAvg * bbwK
         color mktCol = not useFlat ? tDim : isBullTr ? tPos : isBearTr ? tNeg : tFg
+        
         f_cell(tC, 0, 0, "Тренд / флэт", tFg, tHead, text.align_center)
         table.merge_cells(tC, 0, 0, 4, 0)
 
@@ -1070,8 +1072,10 @@ if barstate.islast
             table.merge_cells(tC, 1, 4, 4, 4)
 
         f_cell(tC, 0, 5, "Диагностика", tDim, tBg, text.align_left)
-        f_cell(tC, 1, 5, diag2, tDim, tBg, text.align_left)
-        table.merge_cells(tC, 1, 5, 4, 5)
+        f_cell(tC, 1, 5, "ADX " + (adxOk ? "✓" : "✕"), adxOk ? tPos : tNeg, tBg, text.align_center)
+        f_cell(tC, 2, 5, "BB " + (bbOk ? "✓" : "✕"), bbOk ? tPos : tNeg, tBg, text.align_center)
+        f_cell(tC, 3, 5, "Чоп " + str.tostring(chopCnt, "0") + "/" + str.tostring(maxCrossF), tFg, tBg, text.align_center)
+        f_cell(tC, 4, 5, "Пробой " + (brkUp ? "↑" : brkDn ? "↓" : "✕"), brkUp ? tPos : tNeg, tBg, text.align_center)
 
     if showTblB
         array<string> hdr = array.from("Выход", "N", "WR", "ΣR", "R/сд", "PF", "DD")
