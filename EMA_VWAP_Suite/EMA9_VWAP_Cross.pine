@@ -1,3 +1,6 @@
+// This Pine Script® code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+// © artishock
+
 //@version=6
 indicator("[ArtiShock] EMA/VWAP Cross", overlay=true, max_labels_count=500, max_lines_count=500, max_boxes_count=500)
 
@@ -164,22 +167,41 @@ partTp2   = input.float(2.0, "Частично: цель для остатка, 
 partRest  = input.string("Цель", "Частично: остаток закрывать", options=["Цель", "EMA 9"], group="Выход")
 costPts   = input.float(0.0, "Издержки на сделку (спред/комиссия), пункты цены", minval=0.0, step=0.001, group="Выход")
 
-// ── Линии и метки
-showLines     = input.bool(true, "Линия сделки", inline="l1", group="Линии и метки")
-lineColorMode = input.string("По результату", "", options=["По направлению", "По результату"], inline="l1", group="Линии и метки")
-colCall       = input.color(#26A69A, "CALL", inline="l2", group="Линии и метки")
-colPut        = input.color(#EF5350, "PUT", inline="l2", group="Линии и метки")
-colWin        = input.color(#2E9E5B, "Плюс", inline="l2", group="Линии и метки")
-colLoss       = input.color(#E65100, "Минус", inline="l2", group="Линии и метки")
-lineW         = input.int(2, "Толщина", minval=1, maxval=5, inline="l3", group="Линии и метки")
-lineStyleStr  = input.string("Сплошная", "", options=["Сплошная", "Пунктир", "Точки"], inline="l3", group="Линии и метки")
-showSLTP      = input.bool(true, "Уровни SL/TP", inline="s1", group="Линии и метки")
-colSL         = input.color(#EF5350, "SL", inline="s1", group="Линии и метки")
-colTP         = input.color(#26A69A, "TP", inline="s1", group="Линии и метки")
-lvlW          = input.int(2, "Толщина", minval=1, maxval=4, inline="s2", group="Линии и метки")
-projBars      = input.int(20, "Длина вперёд", minval=1, maxval=100, inline="s2", group="Линии и метки")
-keepLevels    = input.bool(true, "Оставлять уровни после выхода", group="Линии и метки")
-showResLbl    = input.bool(true, "Подпись выхода (тип и результат в R)", group="Линии и метки")
+// ═════════ Метки сигналов ═════════
+grpMk = "Метки сигналов"
+lbBgT  = input.color(color.green,  "CALL (тренд)",      inline="mk1", group=grpMk, tooltip="В каждой строке: слева цвет заливки метки, справа цвет текста.")
+lbFgT  = input.color(color.white,  "", inline="mk1", group=grpMk)
+lbBgST = input.color(color.red,    "PUT (тренд)",       inline="mk2", group=grpMk)
+lbFgST = input.color(color.white,  "", inline="mk2", group=grpMk)
+lbBgL  = input.color(color.teal,   "CALL (отложенный)", inline="mk3", group=grpMk)
+lbFgL  = input.color(color.white,  "", inline="mk3", group=grpMk)
+lbBgSL = input.color(color.maroon, "PUT (отложенный)",  inline="mk4", group=grpMk)
+lbFgSL = input.color(color.white,  "", inline="mk4", group=grpMk)
+lbBgF  = input.color(color.gray,   "CALL (флэт)",       inline="mk5", group=grpMk)
+lbFgF  = input.color(color.white,  "", inline="mk5", group=grpMk)
+lbBgSF = input.color(color.gray,   "PUT (флэт)",        inline="mk6", group=grpMk)
+lbFgSF = input.color(color.white,  "", inline="mk6", group=grpMk)
+
+// ═════════ Линии сделок ═════════
+grpLn = "Линии сделок"
+showLines     = input.bool(true, "Показывать линию сделки", inline="ln1", group=grpLn)
+lineColorMode = input.string("По результату", "", options=["По направлению", "По результату"], inline="ln1", group=grpLn)
+colCall       = input.color(#26A69A, "CALL",  inline="ln2", group=grpLn, tooltip="Цвета для режима «По направлению» (CALL / PUT) и «По результату» (плюс / минус).")
+colPut        = input.color(#EF5350, "PUT",   inline="ln2", group=grpLn)
+colWin        = input.color(#2E9E5B, "Плюс",  inline="ln3", group=grpLn)
+colLoss       = input.color(#E65100, "Минус", inline="ln3", group=grpLn)
+lineW         = input.int(2, "Толщина", minval=1, maxval=5, inline="ln4", group=grpLn)
+lineStyleStr  = input.string("Сплошная", "", options=["Сплошная", "Пунктир", "Точки"], inline="ln4", group=grpLn)
+
+// ═════════ Уровни SL/TP и подписи выхода ═════════
+grpLv = "Уровни SL/TP и подписи"
+showSLTP      = input.bool(true, "Показывать уровни SL/TP", inline="lv1", group=grpLv)
+colSL         = input.color(#EF5350, "SL", inline="lv1", group=grpLv)
+colTP         = input.color(#26A69A, "TP", inline="lv1", group=grpLv)
+lvlW          = input.int(2, "Толщина", minval=1, maxval=4, inline="lv2", group=grpLv)
+projBars      = input.int(20, "Длина вперёд, баров", minval=1, maxval=100, inline="lv2", group=grpLv)
+keepLevels    = input.bool(true, "Оставлять уровни после выхода", group=grpLv)
+showResLbl    = input.bool(true, "Подпись выхода (тип и результат в R)", group=grpLv)
 
 // ── Таблицы
 showTblC  = input.bool(true, "Показывать таблицу тренда", group="Таблицы", inline="tblC")
@@ -709,24 +731,31 @@ plot(ema3, "EMA 3",   color=ema3Col, linewidth=1)
 plot(vwap, "VWAP",    color=colVwap, linewidth=2)
 
 // Полосы VWAP: стиль «Пунктир» и «Точки» имитируются маской по номеру свечи
-bool mask1 = bandSty1 == "Сплошная" ? true : (bandSty1 == "Пунктир" ? bar_index % 4 < 3 : bar_index % 3 < 2)
-bool mask2 = bandSty2 == "Сплошная" ? true : (bandSty2 == "Пунктир" ? bar_index % 4 < 3 : bar_index % 3 < 2)
-float b1u = showBands and showB1 and mask1 ? vwap + bandMult1 * vwStd : na
-float b1l = showBands and showB1 and mask1 ? vwap - bandMult1 * vwStd : na
-float b2u = showBands and showB2 and mask2 ? vwap + bandMult2 * vwStd : na
-float b2l = showBands and showB2 and mask2 ? vwap - bandMult2 * vwStd : na
-plot(b1u, "VWAP + σ (полоса 1)", color=bandCol1, linewidth=bandW1, style=plot.style_linebr)
-plot(b1l, "VWAP - σ (полоса 1)", color=bandCol1, linewidth=bandW1, style=plot.style_linebr)
-plot(b2u, "VWAP + σ (полоса 2)", color=bandCol2, linewidth=bandW2, style=plot.style_linebr)
-plot(b2l, "VWAP - σ (полоса 2)", color=bandCol2, linewidth=bandW2, style=plot.style_linebr)
+ls1 = switch bandSty1
+    "Пунктир" => plot.linestyle_dashed
+    "Точки"   => plot.linestyle_dotted
+    => plot.linestyle_solid
+ls2 = switch bandSty2
+    "Пунктир" => plot.linestyle_dashed
+    "Точки"   => plot.linestyle_dotted
+    => plot.linestyle_solid
+
+float b1u = showBands and showB1 ? vwap + bandMult1 * vwStd : na
+float b1l = showBands and showB1 ? vwap - bandMult1 * vwStd : na
+float b2u = showBands and showB2 ? vwap + bandMult2 * vwStd : na
+float b2l = showBands and showB2 ? vwap - bandMult2 * vwStd : na
+plot(b1u, "VWAP + σ (полоса 1)", color=bandCol1, linewidth=bandW1, style=plot.style_linebr, linestyle=ls1)
+plot(b1l, "VWAP - σ (полоса 1)", color=bandCol1, linewidth=bandW1, style=plot.style_linebr, linestyle=ls1)
+plot(b2u, "VWAP + σ (полоса 2)", color=bandCol2, linewidth=bandW2, style=plot.style_linebr, linestyle=ls2)
+plot(b2l, "VWAP - σ (полоса 2)", color=bandCol2, linewidth=bandW2, style=plot.style_linebr, linestyle=ls2)
 
 // Входы
-plotshape(mkLongT,  "CALL (тренд)", style=shape.labelup,   location=location.belowbar, color=color.green, textcolor=color.white, text="CALL", size=size.small)
-plotshape(mkShortT, "PUT (тренд)",  style=shape.labeldown, location=location.abovebar, color=color.red,   textcolor=color.white, text="PUT",  size=size.small)
-plotshape(mkLongL,  "CALL (отложенный)", style=shape.labelup,   location=location.belowbar, color=color.teal,   textcolor=color.white, text="CALL*", size=size.small)
-plotshape(mkShortL, "PUT (отложенный)",  style=shape.labeldown, location=location.abovebar, color=color.maroon, textcolor=color.white, text="PUT*",  size=size.small)
-plotshape(mkLongF,  "CALL (флэт)", style=shape.labelup,   location=location.belowbar, color=color.gray, textcolor=color.white, text="CALL~", size=size.small)
-plotshape(mkShortF, "PUT (флэт)",  style=shape.labeldown, location=location.abovebar, color=color.gray, textcolor=color.white, text="PUT~",  size=size.small)
+plotshape(mkLongT,  "CALL (тренд)", style=shape.labelup,   location=location.belowbar, color=lbBgT,  textcolor=lbFgT,  text="CALL",  size=size.small)
+plotshape(mkShortT, "PUT (тренд)",  style=shape.labeldown, location=location.abovebar, color=lbBgST, textcolor=lbFgST, text="PUT",   size=size.small)
+plotshape(mkLongL,  "CALL (отложенный)", style=shape.labelup,   location=location.belowbar, color=lbBgL,  textcolor=lbFgL,  text="CALL*", size=size.small)
+plotshape(mkShortL, "PUT (отложенный)",  style=shape.labeldown, location=location.abovebar, color=lbBgSL, textcolor=lbFgSL, text="PUT*",  size=size.small)
+plotshape(mkLongF,  "CALL (флэт)", style=shape.labelup,   location=location.belowbar, color=lbBgF,  textcolor=lbFgF,  text="CALL~", size=size.small)
+plotshape(mkShortF, "PUT (флэт)",  style=shape.labeldown, location=location.abovebar, color=lbBgSF, textcolor=lbFgSF, text="PUT~",  size=size.small)
 
 // Сигналы без входа (показываем, пока выбранный режим не в сделке)
 plotshape(waitLong and not selBusy,  "Ждём подтверждения CALL", style=shape.diamond, location=location.belowbar, color=color.new(color.blue, 10), size=size.tiny)
