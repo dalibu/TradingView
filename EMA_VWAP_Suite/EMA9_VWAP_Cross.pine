@@ -76,11 +76,13 @@ showMtf   = input.bool(true, "Показывать в таблице", group=grp
 mtfMethod = input.string("Цена vs EMA", "Критерий тренда", options=["Цена vs EMA", "Цена vs EMA и наклон EMA"], group=grpM, tooltip="Берётся последняя ЗАКРЫТАЯ свеча старшего таймфрейма, поэтому значения не перерисовываются. Выбранный таймфрейм должен быть старше таймфрейма графика.")
 mtfLen    = input.int(21, "Длина EMA на старшем ТФ", minval=2, group=grpM)
 mtfEn1    = input.bool(true, "ТФ 1", inline="m1", group=grpM)
-mtfTf1    = input.timeframe("60", "", inline="m1", group=grpM)
+mtfTf1    = input.timeframe("15", "", inline="m1", group=grpM)
 mtfEn2    = input.bool(true, "ТФ 2", inline="m2", group=grpM)
-mtfTf2    = input.timeframe("240", "", inline="m2", group=grpM)
-mtfEn3    = input.bool(false, "ТФ 3", inline="m3", group=grpM)
-mtfTf3    = input.timeframe("D", "", inline="m3", group=grpM)
+mtfTf2    = input.timeframe("60", "", inline="m2", group=grpM)
+mtfEn3    = input.bool(true, "ТФ 3", inline="m3", group=grpM)
+mtfTf3    = input.timeframe("240", "", inline="m3", group=grpM)
+mtfEn4    = input.bool(true, "ТФ 4", inline="m4", group=grpM)
+mtfTf4    = input.timeframe("D", "", inline="m4", group=grpM)
 
 // ── Сессия
 sessStr  = input.string("0930-1600", "Сессия", group="Сессия")
@@ -887,9 +889,11 @@ f_htf() =>
 tf1 = showMtf and mtfEn1 ? mtfTf1 : timeframe.period
 tf2 = showMtf and mtfEn2 ? mtfTf2 : timeframe.period
 tf3 = showMtf and mtfEn3 ? mtfTf3 : timeframe.period
+tf4 = showMtf and mtfEn4 ? mtfTf4 : timeframe.period
 [mtfC1, mtfE1, mtfP1] = request.security(syminfo.tickerid, tf1, f_htf(), lookahead=barmerge.lookahead_on)
 [mtfC2, mtfE2, mtfP2] = request.security(syminfo.tickerid, tf2, f_htf(), lookahead=barmerge.lookahead_on)
 [mtfC3, mtfE3, mtfP3] = request.security(syminfo.tickerid, tf3, f_htf(), lookahead=barmerge.lookahead_on)
+[mtfC4, mtfE4, mtfP4] = request.security(syminfo.tickerid, tf4, f_htf(), lookahead=barmerge.lookahead_on)
 
 f_trend(float c, float e, float ep) =>
     int r = 0
@@ -907,6 +911,7 @@ f_tfLbl(string tf) =>
 int mtfS1 = f_trend(mtfC1, mtfE1, mtfP1)
 int mtfS2 = f_trend(mtfC2, mtfE2, mtfP2)
 int mtfS3 = f_trend(mtfC3, mtfE3, mtfP3)
+int mtfS4 = f_trend(mtfC4, mtfE4, mtfP4)
 
 // ═════════════════════════ ЗОНЫ СЕССИЙ (kill zones) ═════════════════════════
 // Прямоугольник от минимума до максимума цены внутри окна; растёт, пока окно открыто.
@@ -975,7 +980,7 @@ f_cell(table t, int c, int r, string txt, color fg, color bg, string al) =>
 
 var table tA = table.new(f_pos(posAStr), 4, 8, bgcolor=color.new(color.gray, 100), border_width=1)
 var table tB = table.new(f_pos(posBStr), 7, 7, bgcolor=color.new(color.gray, 100), border_width=1)
-var table tC = table.new(f_pos(posCStr), 4, 5, bgcolor=color.new(color.gray, 100), border_width=1)
+var table tC = table.new(f_pos(posCStr), 5, 6, bgcolor=color.new(color.gray, 100), border_width=1)
 
 if barstate.islast
     array<string> names = array.from("EMA " + str.tostring(ema1Len), f_tp(tp1), f_tp(tp2), f_tp(tp3), f_tp(tp4), "Част.")
@@ -1038,33 +1043,35 @@ if barstate.islast
         string diag2 = "ADX " + (adx >= adxThresh ? "да" : "нет") + " | BB " + (bbw > bbwAvg * bbwK ? "да" : "нет") + "\nчоп " + str.tostring(chopCnt, "0") + "/" + str.tostring(maxCrossF) + " | пробой " + (brkUp ? "вверх" : brkDn ? "вниз" : "нет")
         color mktCol = not useFlat ? tDim : isBullTr ? tPos : isBearTr ? tNeg : tFg
         f_cell(tC, 0, 0, "Тренд / флэт", tFg, tHead, text.align_center)
-        table.merge_cells(tC, 0, 0, 3, 0)
+        table.merge_cells(tC, 0, 0, 4, 0)
 
         f_cell(tC, 0, 1, "Рынок (ADX)", tDim, tBg, text.align_left)
         f_cell(tC, 1, 1, mkt + " (" + str.tostring(adx, "0.0") + ")", mktCol, tBg, text.align_right)
-        table.merge_cells(tC, 1, 1, 3, 1)
+        table.merge_cells(tC, 1, 1, 4, 1)
 
         f_cell(tC, 0, 2, "Цена к EMA " + str.tostring(ema2Len) + "/" + str.tostring(ema3Len), tDim, tBg, text.align_left)
         f_cell(tC, 1, 2, psE2 + " / " + psE3, (psE2 == "выше" and psE3 == "выше") ? tPos : (psE2 == "ниже" and psE3 == "ниже") ? tNeg : tFg, tBg, text.align_right)
-        table.merge_cells(tC, 1, 2, 3, 2)
+        table.merge_cells(tC, 1, 2, 4, 2)
 
         if showMtf
             int chartSec = timeframe.in_seconds()
             bool ok1 = mtfEn1 and timeframe.in_seconds(mtfTf1) > chartSec
             bool ok2 = mtfEn2 and timeframe.in_seconds(mtfTf2) > chartSec
             bool ok3 = mtfEn3 and timeframe.in_seconds(mtfTf3) > chartSec
-            f_cell(tC, 0, 3, "Старшие ТФ", tDim, tBg, text.align_left)
-            f_cell(tC, 1, 3, ok1 ? f_tfLbl(mtfTf1) + (mtfS1 > 0 ? " ↑" : mtfS1 < 0 ? " ↓" : " —") : "-", mtfS1 > 0 and ok1 ? tPos : mtfS1 < 0 and ok1 ? tNeg : tDim, tBg, text.align_right)
-            f_cell(tC, 2, 3, ok2 ? f_tfLbl(mtfTf2) + (mtfS2 > 0 ? " ↑" : mtfS2 < 0 ? " ↓" : " —") : "-", mtfS2 > 0 and ok2 ? tPos : mtfS2 < 0 and ok2 ? tNeg : tDim, tBg, text.align_right)
-            f_cell(tC, 3, 3, ok3 ? f_tfLbl(mtfTf3) + (mtfS3 > 0 ? " ↑" : mtfS3 < 0 ? " ↓" : " —") : "-", mtfS3 > 0 and ok3 ? tPos : mtfS3 < 0 and ok3 ? tNeg : tDim, tBg, text.align_right)
+            bool ok4 = mtfEn4 and timeframe.in_seconds(mtfTf4) > chartSec
+            f_cell(tC, 0, 4, "Старшие ТФ", tDim, tBg, text.align_left)
+            f_cell(tC, 1, 4, ok1 ? f_tfLbl(mtfTf1) + (mtfS1 > 0 ? " ↑" : mtfS1 < 0 ? " ↓" : " —") : "-", mtfS1 > 0 and ok1 ? tPos : mtfS1 < 0 and ok1 ? tNeg : tDim, tBg, text.align_right)
+            f_cell(tC, 2, 4, ok2 ? f_tfLbl(mtfTf2) + (mtfS2 > 0 ? " ↑" : mtfS2 < 0 ? " ↓" : " —") : "-", mtfS2 > 0 and ok2 ? tPos : mtfS2 < 0 and ok2 ? tNeg : tDim, tBg, text.align_right)
+            f_cell(tC, 3, 4, ok3 ? f_tfLbl(mtfTf3) + (mtfS3 > 0 ? " ↑" : mtfS3 < 0 ? " ↓" : " —") : "-", mtfS3 > 0 and ok3 ? tPos : mtfS3 < 0 and ok3 ? tNeg : tDim, tBg, text.align_right)
+            f_cell(tC, 4, 4, ok4 ? f_tfLbl(mtfTf4) + (mtfS4 > 0 ? " ↑" : mtfS4 < 0 ? " ↓" : " —") : "-", mtfS4 > 0 and ok4 ? tPos : mtfS4 < 0 and ok4 ? tNeg : tDim, tBg, text.align_right)
         else
-            f_cell(tC, 0, 3, "Старшие ТФ", tDim, tBg, text.align_left)
-            f_cell(tC, 1, 3, "выкл.", tDim, tBg, text.align_right)
-            table.merge_cells(tC, 1, 3, 3, 3)
+            f_cell(tC, 0, 4, "Старшие ТФ", tDim, tBg, text.align_left)
+            f_cell(tC, 1, 4, "выкл.", tDim, tBg, text.align_right)
+            table.merge_cells(tC, 1, 4, 4, 4)
 
-        f_cell(tC, 0, 4, "Диагностика", tDim, tBg, text.align_left)
-        f_cell(tC, 1, 4, diag2, tDim, tBg, text.align_left)
-        table.merge_cells(tC, 1, 4, 3, 4)
+        f_cell(tC, 0, 5, "Диагностика", tDim, tBg, text.align_left)
+        f_cell(tC, 1, 5, diag2, tDim, tBg, text.align_left)
+        table.merge_cells(tC, 1, 5, 4, 5)
 
     if showTblB
         array<string> hdr = array.from("Выход", "N", "WR", "ΣR", "R/сд", "PF", "DD")
