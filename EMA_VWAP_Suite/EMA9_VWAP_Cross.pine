@@ -349,7 +349,8 @@ var int dFW = 0
 var float dFS = 0.0
 var float dPts = 0.0
 
-array<float> tpArr = array.from(0.0, tp1, tp2, tp3, tp4, 0.0)
+// Цели в R: значения из настроек не меняются во время расчёта, массив создаётся один раз
+var array<float> tpArr = array.from(0.0, tp1, tp2, tp3, tp4, 0.0)
 
 // ═════════════════════════ ОБРАБОТКА ВЫХОДОВ ═════════════════════════
 bool selExit = false
@@ -504,8 +505,9 @@ bool validLong  = sigSrc == "EMA пересекает VWAP" ? ema1 > vwap : (sig
 bool validShort = sigSrc == "EMA пересекает VWAP" ? ema1 < vwap : (sigSrc == "Цена пересекает VWAP" ? close < vwap : (ema1 < vwap or close < vwap))
 
 // ── Линии уровня: рисуются только если нашлась подтверждающая свеча в том же направлении ──
-bool cXUp = ta.crossover(close, vwap)
-bool cXDn = ta.crossunder(close, vwap)
+// Пересечение close/VWAP уже посчитано выше (eCxUp, eCxDn), повторно не считаем
+bool cXUp = eCxUp
+bool cXDn = eCxDn
 bool pxUp = pxMode == "Закрытие за VWAP" ? cXUp : pxMode == "Тело пересекает VWAP" ? (open < vwap and close > vwap) : (low < vwap and high > vwap and close > vwap)
 bool pxDn = pxMode == "Закрытие за VWAP" ? cXDn : pxMode == "Тело пересекает VWAP" ? (open > vwap and close < vwap) : (low < vwap and high > vwap and close < vwap)
 
@@ -730,7 +732,7 @@ plot(ema2, "EMA 2",   color=ema2Col, linewidth=1)
 plot(ema3, "EMA 3",   color=ema3Col, linewidth=1)
 plot(vwap, "VWAP",    color=colVwap, linewidth=2)
 
-// Полосы VWAP: стиль «Пунктир» и «Точки» имитируются маской по номеру свечи
+// Полосы VWAP: вид линии задаётся параметром linestyle (сплошная, пунктир, точки)
 ls1 = switch bandSty1
     "Пунктир" => plot.linestyle_dashed
     "Точки"   => plot.linestyle_dotted
@@ -881,6 +883,7 @@ f_htf() =>
     float e = ta.ema(close, mtfLen)
     [close[1], e[1], e[2]]
 
+// Выключенный ТФ запрашивается как таймфрейм графика: это почти бесплатно
 tf1 = showMtf and mtfEn1 ? mtfTf1 : timeframe.period
 tf2 = showMtf and mtfEn2 ? mtfTf2 : timeframe.period
 tf3 = showMtf and mtfEn3 ? mtfTf3 : timeframe.period
@@ -908,28 +911,30 @@ int mtfS3 = f_trend(mtfC3, mtfE3, mtfP3)
 // ═════════════════════════ ЗОНЫ СЕССИЙ (kill zones) ═════════════════════════
 // Прямоугольник от минимума до максимума цены внутри окна; растёт, пока окно открыто.
 // Подпись стоит над прямоугольником, у его левого края.
+// Весь блок считается только на «свежих» барах (последние zKeep дней), старая история пропускается.
 bool zRecent = timenow - time <= zKeep * 86400000
-bool inZ1 = zRecent and zEn1 and not na(time(timeframe.period, zSess1, zTz1))
-bool inZ2 = zRecent and zEn2 and not na(time(timeframe.period, zSess2, zTz2))
-bool inZ3 = zRecent and zEn3 and not na(time(timeframe.period, zSess3, zTz3))
-bool inZ4 = zRecent and zEn4 and not na(time(timeframe.period, zSess4, zTz4))
-bool inZ5 = zRecent and zEn5 and not na(time(timeframe.period, zSess5, zTz5))
-array<bool>   zEnA = array.from(zEn1, zEn2, zEn3, zEn4, zEn5)
-array<bool>   zInA = array.from(inZ1, inZ2, inZ3, inZ4, inZ5)
-array<string> zNmA = array.from(zName1, zName2, zName3, zName4, zName5)
-array<color>  zClA = array.from(zCol1, zCol2, zCol3, zCol4, zCol5)
-array<int>    zItA = array.from(zInt1, zInt2, zInt3, zInt4, zInt5)
-var array<box>   zBox = array.new<box>(5, na)
-var array<label> zLbl = array.new<label>(5, na)
-var array<bool>  zWas = array.new<bool>(5, false)
+var array<bool>   zEnA = array.from(zEn1, zEn2, zEn3, zEn4, zEn5)
+var array<string> zNmA = array.from(zName1, zName2, zName3, zName4, zName5)
+var array<color>  zClA = array.from(zCol1, zCol2, zCol3, zCol4, zCol5)
+var array<int>    zItA = array.from(zInt1, zInt2, zInt3, zInt4, zInt5)
+var array<box>    zBox = array.new<box>(5, na)
+var array<label>  zLbl = array.new<label>(5, na)
+var array<bool>   zWas = array.new<bool>(5, false)
 
-for z = 0 to 4
-    bool zin = array.get(zInA, z)
-    bool zwas = array.get(zWas, z)
-    if array.get(zEnA, z) and zin
-        box zb = array.get(zBox, z)
-        if not zwas or na(zb)
-            if zRecent
+if zRecent
+    bool inZ1 = zEn1 and not na(time(timeframe.period, zSess1, zTz1))
+    bool inZ2 = zEn2 and not na(time(timeframe.period, zSess2, zTz2))
+    bool inZ3 = zEn3 and not na(time(timeframe.period, zSess3, zTz3))
+    bool inZ4 = zEn4 and not na(time(timeframe.period, zSess4, zTz4))
+    bool inZ5 = zEn5 and not na(time(timeframe.period, zSess5, zTz5))
+    array<bool> zInA = array.from(inZ1, inZ2, inZ3, inZ4, inZ5)
+
+    for z = 0 to 4
+        bool zin = array.get(zInA, z)
+        bool zwas = array.get(zWas, z)
+        if array.get(zEnA, z) and zin
+            box zb = array.get(zBox, z)
+            if not zwas or na(zb)
                 color zbase = array.get(zClA, z)
                 int ztr = 100 - array.get(zItA, z)
                 box nb = box.new(bar_index, high, bar_index, low, border_color=color.new(zbase, 50), border_width=1, bgcolor=color.new(zbase, ztr))
@@ -937,17 +942,17 @@ for z = 0 to 4
                 if zShowName
                     label nl = label.new(bar_index, high, array.get(zNmA, z), style=label.style_label_lower_left, color=color.new(color.white, 100), textcolor=tFg, size=size.small)
                     array.set(zLbl, z, nl)
-        else
-            box.set_top(zb, math.max(box.get_top(zb), high))
-            box.set_bottom(zb, math.min(box.get_bottom(zb), low))
-            box.set_right(zb, bar_index)
-            label zl = array.get(zLbl, z)
-            if not na(zl)
-                label.set_y(zl, box.get_top(zb))
-    else if zwas
-        array.set(zBox, z, na)
-        array.set(zLbl, z, na)
-    array.set(zWas, z, zin)
+            else
+                box.set_top(zb, math.max(box.get_top(zb), high))
+                box.set_bottom(zb, math.min(box.get_bottom(zb), low))
+                box.set_right(zb, bar_index)
+                label zl = array.get(zLbl, z)
+                if not na(zl)
+                    label.set_y(zl, box.get_top(zb))
+        else if zwas
+            array.set(zBox, z, na)
+            array.set(zLbl, z, na)
+        array.set(zWas, z, zin)
 
 // ═════════════════════════ ТАБЛИЦЫ ═════════════════════════
 f_pos(string s) =>
