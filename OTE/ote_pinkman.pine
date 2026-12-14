@@ -22,6 +22,10 @@ show_fib = input.bool(true, "Показывать сетку Фибоначчи 
 show_fvg = input.bool(true, "Показывать FVG в зоне OTE", group=grp_vis)
 show_setup = input.bool(true, "Показывать лимитный ордер (Entry/SL/TP)", group=grp_vis)
 show_bias_tbl = input.bool(true, "Показывать таблицу Bias MTF", group=grp_vis)
+zones_lookback = input.int(150, "Глубина отображения зон (свечей)", minval=20, maxval=1000, group=grp_vis)
+show_all_fvg = input.bool(true, "Показывать все FVG", group=grp_vis)
+show_ifvg = input.bool(true, "Показывать IFVG (инверсия FVG)", group=grp_vis)
+show_ob = input.bool(true, "Показывать Order Blocks (OB)", group=grp_vis)
 
 get_structure_state(len) =>
     ph = ta.pivothigh(high, len, len)
@@ -200,6 +204,116 @@ if barstate.islast and valid_setup and show_setup
     l_sl := line.new(bar_index, p_1, x2, p_1, color=color.red, style=line.style_dashed)
     l_tp := line.new(bar_index, tp_p, x2, tp_p, color=color.green, style=line.style_dashed)
     lb_ord := label.new(x2, tp_p, (impulse_dir == -1 ? "SHORT TP" : "LONG TP") + " (1:" + str.tostring(rr_ratio) + ")", style=label.style_label_left, color=color.new(#131722, 10), textcolor=color.green, size=size.tiny)
+
+
+// ==========================================
+// ОТРИСОВКА FVG, IFVG И OB СО СРЕДНИМИ ЛИНИЯМИ
+// ==========================================
+type ZoneObj
+    box bx
+    line mid
+    float top
+    float bot
+    int dir
+    int start_bar
+    bool is_ifvg
+
+var array<ZoneObj> fvg_list = array.new<ZoneObj>()
+var array<ZoneObj> ob_list  = array.new<ZoneObj>()
+
+// Создание нового FVG
+if (show_all_fvg or show_ifvg) and (bull_fvg or bear_fvg)
+    int d = bull_fvg ? 1 : -1
+    float t = bull_fvg ? b_top : s_top
+    float b = bull_fvg ? b_bot : s_bot
+    float m = (t + b) / 2
+    color c_bg  = d == 1 ? color.new(#2962ff, 88) : color.new(#ff5252, 88)
+    color c_brd = d == 1 ? color.new(#2962ff, 65) : color.new(#ff5252, 65)
+    box new_bx = show_all_fvg ? box.new(bar_index - 2, t, bar_index, b, bgcolor=c_bg, border_color=c_brd, border_width=1) : na
+    line new_ln = show_all_fvg ? line.new(bar_index - 2, m, bar_index, m, color=c_brd, style=line.style_dotted, width=1) : na
+    array.push(fvg_list, ZoneObj.new(new_bx, new_ln, t, b, d, bar_index - 2, false))
+
+// Обновление, инверсия в IFVG и очистка FVG по глубине свечей
+if array.size(fvg_list) > 0
+    for i = array.size(fvg_list) - 1 to 0
+        ZoneObj z = array.get(fvg_list, i)
+        if bar_index - z.start_bar > zones_lookback
+            if not na(z.bx)
+                box.delete(z.bx)
+            if not na(z.mid)
+                line.delete(z.mid)
+            array.remove(fvg_list, i)
+            continue
+
+        // Проверка пробоя FVG закрытием тела -> превращение в IFVG
+        bool inv_to_bear = not z.is_ifvg and z.dir == 1 and close < z.bot
+        bool inv_to_bull = not z.is_ifvg and z.dir == -1 and close > z.top
+        if inv_to_bear or inv_to_bull
+            if show_ifvg
+                z.is_ifvg := true
+                z.dir := inv_to_bull ? 1 : -1
+                if na(z.bx)
+                    float m = (z.top + z.bot) / 2
+                    z.bx := box.new(bar_index, z.top, bar_index, z.bot, bgcolor=color.new(#ab47bc, 88), border_color=color.new(#ab47bc, 60))
+                    z.mid := line.new(bar_index, m, bar_index, m, color=color.new(#ab47bc, 50), style=line.style_dotted)
+                else
+                    box.set_bgcolor(z.bx, color.new(#ab47bc, 88))
+                    box.set_border_color(z.bx, color.new(#ab47bc, 60))
+                    line.set_color(z.mid, color.new(#ab47bc, 50))
+            else
+                if not na(z.bx)
+                    box.delete(z.bx)
+                if not na(z.mid)
+                    line.delete(z.mid)
+                array.remove(fvg_list, i)
+                continue
+
+        // Проверка пробоя уже инвертированного IFVG (удаляем после отработки)
+        if z.is_ifvg and ((z.dir == 1 and close < z.bot) or (z.dir == -1 and close > z.top))
+            if not na(z.bx)
+                box.delete(z.bx)
+            if not na(z.mid)
+                line.delete(z.mid)
+            array.remove(fvg_list, i)
+            continue
+
+        if not na(z.bx)
+            box.set_right(z.bx, bar_index + 3)
+        if not na(z.mid)
+            line.set_x2(z.mid, bar_index + 3)
+
+// Поиск и отрисовка Order Blocks (OB) при сломе структуры BoS
+if show_ob and (bull_bos or bear_bos)
+    int ob_dir = bull_bos ? 1 : -1
+    float ob_t = na, float ob_b = na, int ob_x = na
+    // Ищем последнюю противоположную свечу перед импульсом (в пределах 15 баров)
+    for k = 1 to 15
+        if ob_dir == 1 and close[k] < open[k]
+            ob_t := high[k], ob_b := low[k], ob_x := bar_index - k
+            break
+        if ob_dir == -1 and close[k] > open[k]
+            ob_t := high[k], ob_b := low[k], ob_x := bar_index - k
+            break
+    if not na(ob_t)
+        float ob_m = (ob_t + ob_b) / 2
+        color c_ob_bg  = ob_dir == 1 ? color.new(#00bfa5, 88) : color.new(#ffa726, 88)
+        color c_ob_brd = ob_dir == 1 ? color.new(#00bfa5, 65) : color.new(#ffa726, 65)
+        box b_ob = box.new(ob_x, ob_t, bar_index, ob_b, bgcolor=c_ob_bg, border_color=c_ob_brd, border_width=1)
+        line l_ob = line.new(ob_x, ob_m, bar_index, ob_m, color=c_ob_brd, style=line.style_dotted, width=1)
+        array.push(ob_list, ZoneObj.new(b_ob, l_ob, ob_t, ob_b, ob_dir, ob_x, false))
+
+// Продление и очистка Order Blocks
+if array.size(ob_list) > 0
+    for i = array.size(ob_list) - 1 to 0
+        ZoneObj ob = array.get(ob_list, i)
+        bool broken = (ob.dir == 1 and close < ob.bot) or (ob.dir == -1 and close > ob.top)
+        if bar_index - ob.start_bar > zones_lookback or broken
+            box.delete(ob.bx)
+            line.delete(ob.mid)
+            array.remove(ob_list, i)
+        else
+            box.set_right(ob.bx, bar_index + 3)
+            line.set_x2(ob.mid, bar_index + 3)
 
 // Компактная таблица MTF Bias (в стиле 1-го скриншота)
 bias_str(int b) => b == 1 ? "↑" : b == -1 ? "↓" : "—"
