@@ -393,14 +393,14 @@ if barstate.islast and array.size(swing_history) > 0
 
 var line l0 = na, var line l1 = na, var line l05 = na, var line lmin = na, var line ltrg = na, var line lmax = na
 var label lb0 = na, var label lb1 = na, var label lbmin = na, var label lbtrg = na, var label lbmax = na
-var box ote_bx = na, var box fvg_bx = na, var line l_sl = na
+var box ote_bx = na, var line l_sl = na
 var line l_tp1 = na, var line l_tp2 = na, var line l_tp3 = na
 var label lb_tp1 = na, var label lb_tp2 = na, var label lb_tp3 = na
 
 if barstate.islast and not na(selected_sw)
     line.delete(l0), line.delete(l1), line.delete(l05), line.delete(lmin), line.delete(ltrg), line.delete(lmax)
     label.delete(lb0), label.delete(lb1), label.delete(lbmin), label.delete(lbtrg), label.delete(lbmax)
-    box.delete(ote_bx), box.delete(fvg_bx), line.delete(l_sl)
+    box.delete(ote_bx), line.delete(l_sl)
     line.delete(l_tp1), line.delete(l_tp2), line.delete(l_tp3)
     label.delete(lb_tp1), label.delete(lb_tp2), label.delete(lb_tp3)
 
@@ -429,9 +429,6 @@ if barstate.islast and not na(selected_sw)
         ote_bx := box.new(selected_sw.bos_bar, ote_top, x2, ote_bot, bgcolor=color.new(active_ote_col, active_ote_tr), border_color=na)
 
     if found_valid and show_setup
-        if show_all_fvg and not na(sel_fvg_x)
-            // Выделяем найденную POI аккуратной рамкой с высокой прозрачностью (93%), чтобы не перекрывать свечи
-            fvg_bx := box.new(sel_fvg_x, sel_fvg_t, x2, sel_fvg_b, bgcolor=color.new(#2962ff, 93), border_color=color.new(#2962ff, 20), border_width=1, border_style=line.style_dashed)
         float risk = math.abs(p_1 - p_trg)
         int dir_mult = selected_sw.dir == -1 ? -1 : 1
         string side_txt = selected_sw.dir == -1 ? "SHORT" : "LONG"
