@@ -15,6 +15,7 @@ max_swings = input.int(5, "Глубина поиска свингов назад
 max_atr_mult = input.float(15.0, "Макс. ширина диапазона (в ATR)", minval=3.0, step=1.0, group=grp_str)
 max_swing_age = input.int(100, "Макс. возраст импульса (свечей)", minval=20, maxval=500, group=grp_str)
 skip_tested_ote = input.bool(true, "Пропускать свинги, где цена уже зашла за зону OTE", group=grp_str)
+mitigation_pct = input.float(50.0, "Перекрытие зоны телом свечи для отключения (%)", minval=1.0, maxval=100.0, step=5.0, group=grp_str)
 
 grp_ote = "3. Зона OTE и Риск-менеджмент"
 ote_min = input.float(0.618, "Начало зоны OTE", step=0.01, group=grp_ote)
@@ -41,6 +42,21 @@ zones_lookback = input.int(150, "Глубина отображения зон (�
 show_all_fvg = input.bool(true, "Показывать все FVG", group=grp_vis)
 show_ifvg = input.bool(true, "Показывать IFVG (инверсия FVG)", group=grp_vis)
 show_ob = input.bool(true, "Показывать Order Blocks (OB)", group=grp_vis)
+
+grp_sty = "5. Стили и цвета (OTE / Зоны)"
+col_ote_prem = input.color(#ff9800, "Цвет зоны Premium OTE (Short)", inline="c_prem", group=grp_sty)
+transp_prem  = input.int(92, "Прозрачность %", minval=50, maxval=99, inline="c_prem", group=grp_sty)
+col_ote_disc = input.color(#00bcd4, "Цвет зоны Discount OTE (Long)", inline="c_disc", group=grp_sty)
+transp_disc  = input.int(92, "Прозрачность %", minval=50, maxval=99, inline="c_disc", group=grp_sty)
+col_ote_line = input.color(#ffeb3b, "Линия входа OTE (0.705)", inline="l_trg", group=grp_sty)
+w_ote_line   = input.int(2, "Толщина", minval=1, maxval=4, inline="l_trg", group=grp_sty)
+st_ote_line  = input.string("Solid", "Стиль", options=["Solid", "Dashed", "Dotted"], inline="l_trg", group=grp_sty)
+w_ote_bounds = input.int(1, "Толщина границ OTE (0.618/0.786)", minval=1, maxval=4, inline="l_bnd", group=grp_sty)
+st_ote_bound = input.string("Dashed", "Стиль", options=["Solid", "Dashed", "Dotted"], inline="l_bnd", group=grp_sty)
+
+
+get_line_style(string s) =>
+    s == "Dashed" ? line.style_dashed : s == "Dotted" ? line.style_dotted : line.style_solid
 
 check_fvg_overlap(float f_top, float f_bot, float z_top, float z_bot, float min_pct) =>
     float ov_top = math.min(f_top, z_top)
@@ -242,9 +258,13 @@ if array.size(fvg_list) > 0
             array.remove(fvg_list, i)
             continue
 
-        // Проверка пробоя FVG закрытием тела -> превращение в IFVG
-        bool inv_to_bear = not z.is_ifvg and z.dir == 1 and close < z.bot
-        bool inv_to_bull = not z.is_ifvg and z.dir == -1 and close > z.top
+        float z_h = math.max(1e-10, z.top - z.bot)
+        float body_hi = math.max(open, close)
+        float body_lo = math.min(open, close)
+
+        // Сначала проверяем полный пробой классического FVG закрытием тела -> инверсия в IFVG
+        bool inv_to_bear = not z.is_ifvg and z.dir == 1 and close < z.bot and bar_index > z.start_bar + 2
+        bool inv_to_bull = not z.is_ifvg and z.dir == -1 and close > z.top and bar_index > z.start_bar + 2
         if inv_to_bear or inv_to_bull
             if show_ifvg
                 z.is_ifvg := true
@@ -264,15 +284,16 @@ if array.size(fvg_list) > 0
                     line.delete(z.mid)
                 array.remove(fvg_list, i)
                 continue
-
-        // Проверка пробоя уже инвертированного IFVG (удаляем после отработки)
-        if z.is_ifvg and ((z.dir == 1 and close < z.bot) or (z.dir == -1 and close > z.top))
-            if not na(z.bx)
-                box.delete(z.bx)
-            if not na(z.mid)
-                line.delete(z.mid)
-            array.remove(fvg_list, i)
-            continue
+        else if bar_index > z.start_bar + 2
+            // Проверяем перекрытие зоны телом свечи на заданный % (Mitigation) для FVG и IFVG
+            float pen_pct = z.dir == 1 ? ((z.top - body_lo) / z_h) * 100.0 : ((body_hi - z.bot) / z_h) * 100.0
+            if pen_pct >= mitigation_pct
+                if not na(z.bx)
+                    box.delete(z.bx)
+                if not na(z.mid)
+                    line.delete(z.mid)
+                array.remove(fvg_list, i)
+                continue
 
         if not na(z.bx)
             box.set_right(z.bx, bar_index + 3)
@@ -303,7 +324,9 @@ if show_ob and (bull_bos or bear_bos)
 if array.size(ob_list) > 0
     for i = array.size(ob_list) - 1 to 0
         ZoneObj ob = array.get(ob_list, i)
-        bool broken = (ob.dir == 1 and close < ob.bot) or (ob.dir == -1 and close > ob.top)
+        float ob_h = math.max(1e-10, ob.top - ob.bot)
+        float ob_pen = ob.dir == 1 ? ((ob.top - math.min(open, close)) / ob_h) * 100.0 : ((math.max(open, close) - ob.bot) / ob_h) * 100.0
+        bool broken = bar_index > ob.start_bar + 1 and ob_pen >= mitigation_pct
         if bar_index - ob.start_bar > zones_lookback or broken
             box.delete(ob.bx)
             line.delete(ob.mid)
@@ -314,7 +337,7 @@ if array.size(ob_list) > 0
 
 SwingObj selected_sw = na
 bool found_valid = false
-float sel_fvg_t = na, float sel_fvg_b = na, int sel_fvg_x = na
+float sel_fvg_t = na, float sel_fvg_b = na, int sel_fvg_x = na, string sel_poi_type = ""
 bool ltf_fvg_ok = false, bool htf_aligned = false
 
 if barstate.islast and array.size(swing_history) > 0
@@ -339,7 +362,7 @@ if barstate.islast and array.size(swing_history) > 0
             for j = array.size(fvg_list) - 1 to 0
                 ZoneObj z = array.get(fvg_list, j)
                 if z.dir == sw.dir and (allow_ifvg_in_ote or not z.is_ifvg) and z.start_bar >= sw.start_bar and check_fvg_overlap(z.top, z.bot, _ote_t, _ote_b, min_fvg_overlap)
-                    has_fvg := true, ft := z.top, fb := z.bot, fx := z.start_bar
+                    has_fvg := true, ft := z.top, fb := z.bot, fx := z.start_bar, sel_poi_type := z.is_ifvg ? "IFVG" : "FVG"
                     break
 
         bool htf_ok = not use_htf_fvg or (sw.dir == -1 and not na(active_htf_bear_top) and active_htf_bear_bot <= _ote_t and active_htf_bear_top >= _ote_b) or (sw.dir == 1 and not na(active_htf_bull_top) and active_htf_bull_bot <= _ote_t and active_htf_bull_top >= _ote_b)
@@ -392,25 +415,32 @@ if barstate.islast and not na(selected_sw)
     float ote_top = math.max(p_min, p_max), float ote_bot = math.min(p_min, p_max)
     int x1 = selected_sw.start_bar, int x2 = bar_index + 25
 
+    color active_ote_col = selected_sw.dir == -1 ? col_ote_prem : col_ote_disc
+    int active_ote_tr    = selected_sw.dir == -1 ? transp_prem : transp_disc
+    _st_trg   = get_line_style(st_ote_line)
+    _st_bnd   = get_line_style(st_ote_bound)
+
     if show_fib
-        l1 := line.new(x1, p_1, x2, p_1, color=color.new(color.gray, 40)), lb1 := label.new(x2, p_1, "1", style=label.style_none, textcolor=color.gray, size=size.small)
-        l0 := line.new(x1, p_0, x2, p_0, color=color.new(color.gray, 40)), lb0 := label.new(x2, p_0, "0", style=label.style_none, textcolor=color.gray, size=size.small)
-        l05 := line.new(x1, p_05, x2, p_05, color=color.new(color.gray, 65), style=line.style_dashed)
-        lmin := line.new(x1, p_min, x2, p_min, color=color.orange), lbmin := label.new(x2, p_min, str.tostring(ote_min), style=label.style_none, textcolor=color.orange, size=size.small)
-        ltrg := line.new(x1, p_trg, x2, p_trg, color=color.yellow, width=2), lbtrg := label.new(x2, p_trg, str.tostring(ote_target), style=label.style_none, textcolor=color.yellow, size=size.small)
-        lmax := line.new(x1, p_max, x2, p_max, color=color.orange), lbmax := label.new(x2, p_max, str.tostring(ote_max), style=label.style_none, textcolor=color.orange, size=size.small)
-        ote_bx := box.new(selected_sw.bos_bar, ote_top, x2, ote_bot, bgcolor=color.new(color.orange, 88), border_color=na)
+        l1 := line.new(x1, p_1, x2, p_1, color=color.new(color.gray, 45)), lb1 := label.new(x2, p_1, "1", style=label.style_none, textcolor=color.gray, size=size.small)
+        l0 := line.new(x1, p_0, x2, p_0, color=color.new(color.gray, 45)), lb0 := label.new(x2, p_0, "0", style=label.style_none, textcolor=color.gray, size=size.small)
+        l05 := line.new(x1, p_05, x2, p_05, color=color.new(color.gray, 70), style=line.style_dotted)
+        lmin := line.new(x1, p_min, x2, p_min, color=color.new(active_ote_col, 25), width=w_ote_bounds, style=_st_bnd), lbmin := label.new(x2, p_min, str.tostring(ote_min), style=label.style_none, textcolor=color.new(active_ote_col, 15), size=size.small)
+        ltrg := line.new(x1, p_trg, x2, p_trg, color=col_ote_line, width=w_ote_line, style=_st_trg), lbtrg := label.new(x2, p_trg, str.tostring(ote_target), style=label.style_none, textcolor=col_ote_line, size=size.small)
+        lmax := line.new(x1, p_max, x2, p_max, color=color.new(active_ote_col, 25), width=w_ote_bounds, style=_st_bnd), lbmax := label.new(x2, p_max, str.tostring(ote_max), style=label.style_none, textcolor=color.new(active_ote_col, 15), size=size.small)
+        ote_bx := box.new(selected_sw.bos_bar, ote_top, x2, ote_bot, bgcolor=color.new(active_ote_col, active_ote_tr), border_color=na)
 
     if found_valid and show_setup
         if show_fvg and not na(sel_fvg_x)
-            fvg_bx := box.new(sel_fvg_x, sel_fvg_t, x2, sel_fvg_b, bgcolor=color.new(#2962ff, 75), border_color=color.new(#2962ff, 30))
+            // Выделяем найденную POI аккуратной рамкой с высокой прозрачностью (93%), чтобы не перекрывать свечи
+            fvg_bx := box.new(sel_fvg_x, sel_fvg_t, x2, sel_fvg_b, bgcolor=color.new(#2962ff, 93), border_color=color.new(#2962ff, 20), border_width=1, border_style=line.style_dashed)
         float risk = math.abs(p_1 - p_trg)
         int dir_mult = selected_sw.dir == -1 ? -1 : 1
         string side_txt = selected_sw.dir == -1 ? "SHORT" : "LONG"
+        string poi_tag = sel_poi_type != "" ? " [" + sel_poi_type + "]" : ""
 
         l_sl := line.new(selected_sw.end_bar, p_1, x2, p_1, color=color.red, width=1, style=line.style_dashed)
         if not na(lbtrg)
-            label.set_text(lbtrg, side_txt + " ENTRY (" + str.tostring(ote_target) + ")")
+            label.set_text(lbtrg, side_txt + " ENTRY (" + str.tostring(ote_target) + ")" + poi_tag)
 
         if show_tp1
             float tp1_p = p_trg + dir_mult * risk * rr_tp1
