@@ -35,7 +35,6 @@ show_fallback_fib = input.bool(false, "Показывать сетку свеж�
 show_fractals = input.bool(true, "Показывать фракталы (HH/HL/LH/LL)", group=grp_vis)
 show_bos = input.bool(true, "Показывать линии BoS", group=grp_vis)
 show_fib = input.bool(true, "Показывать сетку Фибоначчи и OTE", group=grp_vis)
-show_fvg = input.bool(true, "Показывать FVG в зоне OTE", group=grp_vis)
 show_setup = input.bool(true, "Показывать лимитный ордер (Entry/SL/TP)", group=grp_vis)
 show_bias_tbl = input.bool(true, "Показывать таблицу Bias MTF", group=grp_vis)
 zones_lookback = input.int(150, "Глубина отображения зон (свечей)", minval=20, maxval=1000, group=grp_vis)
@@ -430,7 +429,7 @@ if barstate.islast and not na(selected_sw)
         ote_bx := box.new(selected_sw.bos_bar, ote_top, x2, ote_bot, bgcolor=color.new(active_ote_col, active_ote_tr), border_color=na)
 
     if found_valid and show_setup
-        if show_fvg and not na(sel_fvg_x)
+        if show_all_fvg and not na(sel_fvg_x)
             // Выделяем найденную POI аккуратной рамкой с высокой прозрачностью (93%), чтобы не перекрывать свечи
             fvg_bx := box.new(sel_fvg_x, sel_fvg_t, x2, sel_fvg_b, bgcolor=color.new(#2962ff, 93), border_color=color.new(#2962ff, 20), border_width=1, border_style=line.style_dashed)
         float risk = math.abs(p_1 - p_trg)
