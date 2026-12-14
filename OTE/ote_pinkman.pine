@@ -11,6 +11,7 @@ req_liq_sweep = input.bool(false, "Требовать снятие ликвид�
 end_fractal_len = input.int(3, "Свечей справа для фиксации конца импульса", minval=1, maxval=5, group=grp_str)
 max_swings = input.int(5, "Глубина поиска свингов назад", minval=1, maxval=20, group=grp_str)
 max_atr_mult = input.float(15.0, "Макс. ширина диапазона (в ATR)", minval=3.0, step=1.0, group=grp_str)
+max_swing_age = input.int(100, "Макс. возраст импульса (свечей)", minval=20, maxval=500, group=grp_str)
 skip_tested_ote = input.bool(true, "Пропускать свинги, где цена уже зашла за зону OTE", group=grp_str)
 
 grp_ote = "3. Зона OTE и Риск-менеджмент"
@@ -161,42 +162,29 @@ var int impulse_dir = 0, var int bos_bar = na, var int start_bar = na
 var bool liq_swept = false
 var bool bos_pending = false
 
-// 1. Фиксируем факт слома структуры (BoS), но ждём подтверждения фрактала конца импульса
-if bear_bos
-    impulse_high := last_ph
-    impulse_dir := -1
-    bos_bar := bar_index
-    start_bar := last_ph_bar
-    bos_pending := true
-    liq_swept := not req_liq_sweep or (not na(prev_ph) and impulse_high > prev_ph)
+// Запоминаем последние подтверждённые фракталы и их бары
+var float conf_hi = na, var int conf_hi_bar = na, var float prev_conf_hi = na
+var float conf_lo = na, var int conf_lo_bar = na, var float prev_conf_lo = na
 
-if bull_bos
-    impulse_low := last_pl
-    impulse_dir := 1
-    bos_bar := bar_index
-    start_bar := last_pl_bar
-    bos_pending := true
-    liq_swept := not req_liq_sweep or (not na(prev_pl) and impulse_low < prev_pl)
+if not na(fast_ph)
+    prev_conf_hi := conf_hi
+    conf_hi := fast_ph
+    conf_hi_bar := bar_index - end_fractal_len
+    // Если этот максимум выше предыдущего и начался от подтверждённого минимума — это новый бычий импульс [HL -> HH]
+    if not na(conf_lo) and not na(conf_lo_bar) and conf_lo_bar < conf_hi_bar and (na(prev_conf_hi) or conf_hi > prev_conf_hi)
+        bool swp = not req_liq_sweep or (not na(prev_conf_lo) and conf_lo < prev_conf_lo)
+        array.unshift(swing_history, SwingObj.new(1, conf_hi, conf_lo, conf_lo_bar, conf_hi_bar, conf_hi_bar, swp, false))
+        impulse_dir := 1, impulse_high := conf_hi, impulse_low := conf_lo, start_bar := conf_lo_bar, bos_bar := conf_hi_bar, liq_swept := swp
 
-if impulse_dir == -1 and not na(fast_pl) and (bar_index - end_fractal_len) > nz(start_bar, 0)
-    if bos_pending or fast_pl < impulse_low
-        impulse_low := fast_pl
-        if bos_pending
-            array.unshift(swing_history, SwingObj.new(-1, impulse_high, impulse_low, nz(start_bar, bos_bar), bos_bar, bar_index - end_fractal_len, liq_swept, false))
-        else if array.size(swing_history) > 0
-            SwingObj top_sw = array.get(swing_history, 0)
-            top_sw.lo := impulse_low, top_sw.end_bar := bar_index - end_fractal_len
-        bos_pending := false
-
-if impulse_dir == 1 and not na(fast_ph) and (bar_index - end_fractal_len) > nz(start_bar, 0)
-    if bos_pending or fast_ph > impulse_high
-        impulse_high := fast_ph
-        if bos_pending
-            array.unshift(swing_history, SwingObj.new(1, impulse_high, impulse_low, nz(start_bar, bos_bar), bos_bar, bar_index - end_fractal_len, liq_swept, false))
-        else if array.size(swing_history) > 0
-            SwingObj top_sw = array.get(swing_history, 0)
-            top_sw.hi := impulse_high, top_sw.end_bar := bar_index - end_fractal_len
-        bos_pending := false
+if not na(fast_pl)
+    prev_conf_lo := conf_lo
+    conf_lo := fast_pl
+    conf_lo_bar := bar_index - end_fractal_len
+    // Если этот минимум ниже предыдущего и начался от подтверждённого максимума — это новый медвежий импульс [LH -> LL]
+    if not na(conf_hi) and not na(conf_hi_bar) and conf_hi_bar < conf_lo_bar and (na(prev_conf_lo) or conf_lo < prev_conf_lo)
+        bool swp = not req_liq_sweep or (not na(prev_conf_hi) and conf_hi > prev_conf_hi)
+        array.unshift(swing_history, SwingObj.new(-1, conf_hi, conf_lo, conf_hi_bar, conf_lo_bar, conf_lo_bar, swp, false))
+        impulse_dir := -1, impulse_high := conf_hi, impulse_low := conf_lo, start_bar := conf_hi_bar, bos_bar := conf_lo_bar, liq_swept := swp
 
 if array.size(swing_history) > 25
     array.pop(swing_history)
@@ -332,7 +320,7 @@ if barstate.islast and array.size(swing_history) > 0
     for i = 0 to limit
         SwingObj sw = array.get(swing_history, i)
         float r = sw.hi - sw.lo
-        if sw.invalidated or r <= 0 or r > atr_val * max_atr_mult
+        if sw.invalidated or (bar_index - sw.end_bar > max_swing_age) or r <= 0 or r > atr_val * max_atr_mult
             continue
         float _p_min = sw.dir == -1 ? sw.lo + r * ote_min : sw.hi - r * ote_min
         float _p_max = sw.dir == -1 ? sw.lo + r * ote_max : sw.hi - r * ote_max
@@ -367,7 +355,7 @@ if barstate.islast and array.size(swing_history) > 0
             float _f_min = sw.dir == -1 ? sw.lo + r * ote_min : sw.hi - r * ote_min
             float _f_max = sw.dir == -1 ? sw.lo + r * ote_max : sw.hi - r * ote_max
             bool _f_past = skip_tested_ote and ((sw.dir == 1 and close < math.min(_f_min, _f_max)) or (sw.dir == -1 and close > math.max(_f_min, _f_max)))
-            if not sw.invalidated and not _f_past and r > 0 and r <= atr_val * max_atr_mult
+            if not sw.invalidated and not _f_past and (bar_index - sw.end_bar <= max_swing_age) and r > 0 and r <= atr_val * max_atr_mult
                 selected_sw := sw
                 htf_aligned := (sw.dir == 1 and htf_trend == 1) or (sw.dir == -1 and htf_trend == -1)
                 float _ot = math.max(_f_min, _f_max), float _ob = math.min(_f_min, _f_max)
