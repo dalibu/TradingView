@@ -148,9 +148,9 @@ if show_fractals and not na(pl)
 plotchar(show_fractals and not na(ph) ? ph : na, title="Fractal High Dot", char="•", location=location.absolute, color=na(prev_ph) or ph > prev_ph ? col_bull_str : col_bear_str, size=size.tiny, offset=-fractal_len)
 plotchar(show_fractals and not na(pl) ? pl : na, title="Fractal Low Dot", char="•", location=location.absolute, color=na(prev_pl) or pl > prev_pl ? col_bull_str : col_bear_str, size=size.tiny, offset=-fractal_len)
 
-// Отрисовка линий BoS (пунктирная линия со стрелкой на конце)
+// Отрисовка линий BoS (пунктирная линия со стрелкой перед свечой пробоя)
 if show_bos and bull_bos and not na(last_ph_bar)
-    int end_x = bar_index
+    int end_x = math.max(last_ph_bar + 1, bar_index - 1)
     int arr_start = math.max(last_ph_bar, end_x - 1)
     if arr_start > last_ph_bar
         line.new(last_ph_bar, last_ph, arr_start, last_ph, color=col_bull_str, style=line.style_dotted, width=1)
@@ -159,7 +159,7 @@ if show_bos and bull_bos and not na(last_ph_bar)
     label.new(mid_bar, last_ph, "BoS", style=label.style_label_down, color=color.new(color.black, 100), textcolor=col_bull_str, size=size.tiny)
 
 if show_bos and bear_bos and not na(last_pl_bar)
-    int end_x = bar_index
+    int end_x = math.max(last_pl_bar + 1, bar_index - 1)
     int arr_start = math.max(last_pl_bar, end_x - 1)
     if arr_start > last_pl_bar
         line.new(last_pl_bar, last_pl, arr_start, last_pl, color=col_bear_str, style=line.style_dotted, width=1)
