@@ -42,7 +42,9 @@ show_all_fvg = input.bool(true, "Показывать FVG", group=grp_vis)
 show_ifvg = input.bool(true, "Показывать IFVG (инверсия FVG)", group=grp_vis)
 show_ob = input.bool(true, "Показывать Order Blocks (OB)", group=grp_vis)
 
-grp_sty = "5. Стили и цвета (OTE / Зоны)"
+grp_sty = "5. Стили и цвета (Структура и OTE)"
+col_bull_str = input.color(#00e676, "Цвет бычьей структуры (HH/HL/BoS)", inline="c_str", group=grp_sty)
+col_bear_str = input.color(#ff5252, "Цвет медвежьей структуры (LH/LL/BoS)", inline="c_str", group=grp_sty)
 col_ote_prem = input.color(#ff9800, "Цвет зоны Premium OTE (Short)", inline="c_prem", group=grp_sty)
 transp_prem  = input.int(92, "Прозрачность %", minval=50, maxval=99, inline="c_prem", group=grp_sty)
 col_ote_disc = input.color(#00bcd4, "Цвет зоны Discount OTE (Long)", inline="c_disc", group=grp_sty)
@@ -130,27 +132,35 @@ int bias_1w  = request.security(syminfo.tickerid, "W", get_bias_only(fractal_len
 if show_fractals and not na(ph)
     bool is_hh = na(prev_ph) or ph > prev_ph
     string lbl_txt = is_hh ? "HH" : "LH"
-    color lbl_col = is_hh ? color.new(#00e676, 10) : color.new(#ff5252, 10)
+    color lbl_col = is_hh ? col_bull_str : col_bear_str
     label.new(bar_index - fractal_len, ph, lbl_txt, style=label.style_label_down, color=color.new(color.black, 100), textcolor=lbl_col, size=size.tiny)
     label.new(bar_index - fractal_len, ph, "•", style=label.style_none, textcolor=lbl_col, size=size.small)
 
 if show_fractals and not na(pl)
     bool is_hl = na(prev_pl) or pl > prev_pl
     string lbl_txt = is_hl ? "HL" : "LL"
-    color lbl_col = is_hl ? color.new(#00e676, 10) : color.new(#ff5252, 10)
+    color lbl_col = is_hl ? col_bull_str : col_bear_str
     label.new(bar_index - fractal_len, pl, lbl_txt, style=label.style_label_up, color=color.new(color.black, 100), textcolor=lbl_col, size=size.tiny)
     label.new(bar_index - fractal_len, pl, "•", style=label.style_none, textcolor=lbl_col, size=size.small)
 
-// Отрисовка линий BoS (точечная линия + подпись BoS)
+// Отрисовка линий BoS (пунктирная линия со стрелкой на конце)
 if show_bos and bull_bos and not na(last_ph_bar)
-    line.new(last_ph_bar, last_ph, bar_index, last_ph, color=color.new(#00e676, 20), style=line.style_dotted, width=1)
-    int mid_bar = math.round((last_ph_bar + bar_index) / 2)
-    label.new(mid_bar, last_ph, "BoS ↑", style=label.style_label_down, color=color.new(color.black, 100), textcolor=color.new(#00e676, 10), size=size.tiny)
+    int end_x = math.max(last_ph_bar + 1, bar_index - 1)
+    int arr_start = math.max(last_ph_bar, end_x - 1)
+    if arr_start > last_ph_bar
+        line.new(last_ph_bar, last_ph, arr_start, last_ph, color=col_bull_str, style=line.style_dotted, width=1)
+    line.new(arr_start, last_ph, end_x, last_ph, color=col_bull_str, style=line.style_arrow_right, width=1)
+    int mid_bar = math.round((last_ph_bar + end_x) / 2)
+    label.new(mid_bar, last_ph, "BoS", style=label.style_label_down, color=color.new(color.black, 100), textcolor=col_bull_str, size=size.tiny)
 
 if show_bos and bear_bos and not na(last_pl_bar)
-    line.new(last_pl_bar, last_pl, bar_index, last_pl, color=color.new(#ff5252, 20), style=line.style_dotted, width=1)
-    int mid_bar = math.round((last_pl_bar + bar_index) / 2)
-    label.new(mid_bar, last_pl, "BoS ↓", style=label.style_label_up, color=color.new(color.black, 100), textcolor=color.new(#ff5252, 10), size=size.tiny)
+    int end_x = math.max(last_pl_bar + 1, bar_index - 1)
+    int arr_start = math.max(last_pl_bar, end_x - 1)
+    if arr_start > last_pl_bar
+        line.new(last_pl_bar, last_pl, arr_start, last_pl, color=col_bear_str, style=line.style_dotted, width=1)
+    line.new(arr_start, last_pl, end_x, last_pl, color=col_bear_str, style=line.style_arrow_right, width=1)
+    int mid_bar = math.round((last_pl_bar + end_x) / 2)
+    label.new(mid_bar, last_pl, "BoS", style=label.style_label_down, color=color.new(color.black, 100), textcolor=col_bear_str, size=size.tiny)
 
 // Отслеживание HTF FVG и импульсного диапазона
 var float active_htf_bull_top = na, var float active_htf_bull_bot = na
