@@ -16,7 +16,12 @@ grp_ote = "3. Зона OTE и Риск-менеджмент"
 ote_min = input.float(0.618, "Начало зоны OTE", step=0.01, group=grp_ote)
 ote_target = input.float(0.705, "Точка входа OTE (0.7)", step=0.005, group=grp_ote)
 ote_max = input.float(0.786, "Конец зоны OTE", step=0.01, group=grp_ote)
-rr_ratio = input.float(3.0, "Соотношение Risk/Reward (TP)", step=0.5, group=grp_ote)
+show_tp1 = input.bool(true, "Показывать TP1", inline="tp1", group=grp_ote)
+rr_tp1   = input.float(2.0, "TP1 (R)", step=0.1, minval=0.5, inline="tp1", group=grp_ote)
+show_tp2 = input.bool(true, "Показывать TP2", inline="tp2", group=grp_ote)
+rr_tp2   = input.float(2.5, "TP2 (R)", step=0.1, minval=0.5, inline="tp2", group=grp_ote)
+show_tp3 = input.bool(true, "Показывать TP3", inline="tp3", group=grp_ote)
+rr_tp3   = input.float(3.0, "TP3 (R)", step=0.1, minval=0.5, inline="tp3", group=grp_ote)
 
 grp_vis = "4. Визуализация"
 show_fallback_fib = input.bool(false, "Показывать сетку свежего свинга, если сетап не найден", group=grp_vis)
@@ -198,7 +203,7 @@ if array.size(swing_history) > 0
         SwingObj sw = array.get(swing_history, i)
         if not sw.invalidated
             float r_sw = sw.hi - sw.lo
-            float trg_lvl = sw.dir == -1 ? sw.lo + r_sw * ote_max : sw.hi - r_sw * ote_max
+            float trg_lvl = sw.dir == -1 ? sw.lo + r_sw * ote_target : sw.hi - r_sw * ote_target
             // Свинг инвалидируется, если: 1) пробит SL (hi/lo) или 2) цена уже протестировала уровень 0.705 после завершения импульса
             bool sl_hit = (sw.dir == -1 and high > sw.hi) or (sw.dir == 1 and low < sw.lo)
             bool already_tested = bar_index > sw.end_bar + end_fractal_len and ((sw.dir == -1 and high >= trg_lvl) or (sw.dir == 1 and low <= trg_lvl))
@@ -366,12 +371,16 @@ if barstate.islast and array.size(swing_history) > 0
 
 var line l0 = na, var line l1 = na, var line l05 = na, var line lmin = na, var line ltrg = na, var line lmax = na
 var label lb0 = na, var label lb1 = na, var label lbmin = na, var label lbtrg = na, var label lbmax = na
-var box ote_bx = na, var box fvg_bx = na, var line l_sl = na, var line l_tp = na, var label lb_ord = na
+var box ote_bx = na, var box fvg_bx = na, var line l_sl = na
+var line l_tp1 = na, var line l_tp2 = na, var line l_tp3 = na
+var label lb_tp1 = na, var label lb_tp2 = na, var label lb_tp3 = na
 
 if barstate.islast and not na(selected_sw)
     line.delete(l0), line.delete(l1), line.delete(l05), line.delete(lmin), line.delete(ltrg), line.delete(lmax)
     label.delete(lb0), label.delete(lb1), label.delete(lbmin), label.delete(lbtrg), label.delete(lbmax)
-    box.delete(ote_bx), box.delete(fvg_bx), line.delete(l_sl), line.delete(l_tp), label.delete(lb_ord)
+    box.delete(ote_bx), box.delete(fvg_bx), line.delete(l_sl)
+    line.delete(l_tp1), line.delete(l_tp2), line.delete(l_tp3)
+    label.delete(lb_tp1), label.delete(lb_tp2), label.delete(lb_tp3)
 
     float rng = selected_sw.hi - selected_sw.lo
     float p_0   = selected_sw.dir == -1 ? selected_sw.lo : selected_sw.hi
@@ -396,10 +405,27 @@ if barstate.islast and not na(selected_sw)
         if show_fvg and not na(sel_fvg_x)
             fvg_bx := box.new(sel_fvg_x, sel_fvg_t, x2, sel_fvg_b, bgcolor=color.new(#2962ff, 75), border_color=color.new(#2962ff, 30))
         float risk = math.abs(p_1 - p_trg)
-        float tp_p = selected_sw.dir == -1 ? p_trg - risk * rr_ratio : p_trg + risk * rr_ratio
-        l_sl := line.new(bar_index, p_1, x2, p_1, color=color.red, style=line.style_dashed)
-        l_tp := line.new(bar_index, tp_p, x2, tp_p, color=color.green, style=line.style_dashed)
-        lb_ord := label.new(x2, tp_p, (selected_sw.dir == -1 ? "SHORT TP" : "LONG TP") + " (1:" + str.tostring(rr_ratio) + ")", style=label.style_label_left, color=color.new(#131722, 10), textcolor=color.green, size=size.tiny)
+        int dir_mult = selected_sw.dir == -1 ? -1 : 1
+        string side_txt = selected_sw.dir == -1 ? "SHORT" : "LONG"
+
+        l_sl := line.new(selected_sw.end_bar, p_1, x2, p_1, color=color.red, width=1, style=line.style_dashed)
+        if not na(lbtrg)
+            label.set_text(lbtrg, side_txt + " ENTRY (" + str.tostring(ote_target) + ")")
+
+        if show_tp1
+            float tp1_p = p_trg + dir_mult * risk * rr_tp1
+            l_tp1 := line.new(selected_sw.end_bar, tp1_p, x2, tp1_p, color=color.new(#00e676, 40), width=1, style=line.style_dashed)
+            lb_tp1 := label.new(x2, tp1_p, "TP1 (1:" + str.tostring(rr_tp1) + ")", style=label.style_label_left, color=color.new(#131722, 20), textcolor=color.new(#00e676, 20), size=size.tiny)
+
+        if show_tp2
+            float tp2_p = p_trg + dir_mult * risk * rr_tp2
+            l_tp2 := line.new(selected_sw.end_bar, tp2_p, x2, tp2_p, color=color.new(#00e676, 10), width=1, style=line.style_dashed)
+            lb_tp2 := label.new(x2, tp2_p, "TP2 (1:" + str.tostring(rr_tp2) + ")", style=label.style_label_left, color=color.new(#131722, 10), textcolor=#00e676, size=size.tiny)
+
+        if show_tp3
+            float tp3_p = p_trg + dir_mult * risk * rr_tp3
+            l_tp3 := line.new(selected_sw.end_bar, tp3_p, x2, tp3_p, color=color.new(#00bfa5, 10), width=1, style=line.style_dashed)
+            lb_tp3 := label.new(x2, tp3_p, "TP3 (1:" + str.tostring(rr_tp3) + ")", style=label.style_label_left, color=color.new(#131722, 10), textcolor=#00bfa5, size=size.tiny)
 
 // Компактная таблица MTF Bias (в стиле 1-го скриншота)
 bias_str(int b) => b == 1 ? "↑" : b == -1 ? "↓" : "—"
