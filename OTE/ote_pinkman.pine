@@ -1,0 +1,208 @@
+//@version=6
+indicator("SMC OTE + FVG + Structure [Pinkman Pro]", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500)
+
+grp_htf = "1. Старший таймфрейм (HTF)"
+htf_tf = input.timeframe("240", "Таймфрейм контекста (по умолч. 4H)", group=grp_htf)
+use_htf_fvg = input.bool(true, "Учитывать FVG со старшего ТФ", group=grp_htf)
+
+grp_str = "2. Структура и Ликвидность"
+fractal_len = input.int(5, "Период фрактала (баров слева/справа)", minval=2, group=grp_str)
+req_liq_sweep = input.bool(true, "Требовать снятие ликвидности перед BOS", group=grp_str)
+
+grp_ote = "3. Зона OTE и Риск-менеджмент"
+ote_min = input.float(0.618, "Начало зоны OTE", step=0.01, group=grp_ote)
+ote_target = input.float(0.705, "Точка входа OTE (0.7)", step=0.005, group=grp_ote)
+ote_max = input.float(0.786, "Конец зоны OTE", step=0.01, group=grp_ote)
+rr_ratio = input.float(3.0, "Соотношение Risk/Reward (TP)", step=0.5, group=grp_ote)
+
+grp_vis = "4. Визуализация"
+show_fractals = input.bool(true, "Показывать фракталы (HH/HL/LH/LL)", group=grp_vis)
+show_bos = input.bool(true, "Показывать линии BoS", group=grp_vis)
+show_fib = input.bool(true, "Показывать сетку Фибоначчи и OTE", group=grp_vis)
+show_fvg = input.bool(true, "Показывать FVG в зоне OTE", group=grp_vis)
+show_setup = input.bool(true, "Показывать лимитный ордер (Entry/SL/TP)", group=grp_vis)
+show_bias_tbl = input.bool(true, "Показывать таблицу Bias MTF", group=grp_vis)
+
+get_structure_state(len) =>
+    ph = ta.pivothigh(high, len, len)
+    pl = ta.pivotlow(low, len, len)
+    var float last_ph = na
+    var float last_pl = na
+    var float prev_ph = na
+    var float prev_pl = na
+    var int last_ph_bar = na
+    var int last_pl_bar = na
+    var int trend = 0
+    var bool ph_broken = false
+    var bool pl_broken = false
+
+    if not na(ph)
+        prev_ph := last_ph
+        last_ph := ph
+        last_ph_bar := bar_index - len
+        ph_broken := false
+    if not na(pl)
+        prev_pl := last_pl
+        last_pl := pl
+        last_pl_bar := bar_index - len
+        pl_broken := false
+
+    bool bull_bos = not na(last_ph) and not ph_broken and close > last_ph and close[1] <= last_ph
+    bool bear_bos = not na(last_pl) and not pl_broken and close < last_pl and close[1] >= last_pl
+
+    if bull_bos
+        trend := 1
+        ph_broken := true
+    else if bear_bos
+        trend := -1
+        pl_broken := true
+
+    [trend, ph, pl, last_ph, last_pl, prev_ph, prev_pl, last_ph_bar, last_pl_bar, bull_bos, bear_bos]
+
+get_bias_only(len) =>
+    [trend, _, _, _, _, _, _, _, _, _, _] = get_structure_state(len)
+    trend
+
+detect_fvg() =>
+    bool bull_fvg = low > high[2] and close[1] > open[1]
+    float bull_top = bull_fvg ? low : na
+    float bull_bot = bull_fvg ? high[2] : na
+    bool bear_fvg = high < low[2] and close[1] < open[1]
+    float bear_top = bear_fvg ? low[2] : na
+    float bear_bot = bear_fvg ? high : na
+    [bull_fvg, bull_top, bull_bot, bear_fvg, bear_top, bear_bot]
+
+[htf_trend, _, _, _, _, _, _, _, _, _, _] = request.security(syminfo.tickerid, htf_tf, get_structure_state(fractal_len), lookahead=barmerge.lookahead_off)
+[htf_bull_fvg, htf_b_top, htf_b_bot, htf_bear_fvg, htf_s_top, htf_s_bot] = request.security(syminfo.tickerid, htf_tf, detect_fvg(), lookahead=barmerge.lookahead_off)
+
+int bias_15m = request.security(syminfo.tickerid, "15", get_bias_only(fractal_len), lookahead=barmerge.lookahead_off)
+int bias_1h  = request.security(syminfo.tickerid, "60", get_bias_only(fractal_len), lookahead=barmerge.lookahead_off)
+int bias_4h  = request.security(syminfo.tickerid, "240", get_bias_only(fractal_len), lookahead=barmerge.lookahead_off)
+int bias_1d  = request.security(syminfo.tickerid, "D", get_bias_only(fractal_len), lookahead=barmerge.lookahead_off)
+int bias_1w  = request.security(syminfo.tickerid, "W", get_bias_only(fractal_len), lookahead=barmerge.lookahead_off)
+
+[ltf_trend, ph, pl, last_ph, last_pl, prev_ph, prev_pl, last_ph_bar, last_pl_bar, bull_bos, bear_bos] = get_structure_state(fractal_len)
+[bull_fvg, b_top, b_bot, bear_fvg, s_top, s_bot] = detect_fvg()
+
+// Отрисовка фракталов HH / HL / LH / LL как на референсе
+if show_fractals and not na(ph)
+    bool is_hh = na(prev_ph) or ph > prev_ph
+    string lbl_txt = is_hh ? "HH" : "LH"
+    color lbl_col = is_hh ? color.new(#00e676, 10) : color.new(#ff5252, 10)
+    label.new(bar_index - fractal_len, ph, lbl_txt, style=label.style_label_down, color=color.new(color.black, 100), textcolor=lbl_col, size=size.tiny)
+    label.new(bar_index - fractal_len, ph, "•", style=label.style_none, textcolor=lbl_col, size=size.small)
+
+if show_fractals and not na(pl)
+    bool is_hl = na(prev_pl) or pl > prev_pl
+    string lbl_txt = is_hl ? "HL" : "LL"
+    color lbl_col = is_hl ? color.new(#00e676, 10) : color.new(#ff5252, 10)
+    label.new(bar_index - fractal_len, pl, lbl_txt, style=label.style_label_up, color=color.new(color.black, 100), textcolor=lbl_col, size=size.tiny)
+    label.new(bar_index - fractal_len, pl, "•", style=label.style_none, textcolor=lbl_col, size=size.small)
+
+// Отрисовка линий BoS (точечная линия + подпись BoS)
+if show_bos and bull_bos and not na(last_ph_bar)
+    line.new(last_ph_bar, last_ph, bar_index, last_ph, color=color.new(#00e676, 20), style=line.style_dotted, width=1)
+    int mid_bar = math.round((last_ph_bar + bar_index) / 2)
+    label.new(mid_bar, last_ph, "BoS ↑", style=label.style_label_down, color=color.new(color.black, 100), textcolor=color.new(#00e676, 10), size=size.tiny)
+
+if show_bos and bear_bos and not na(last_pl_bar)
+    line.new(last_pl_bar, last_pl, bar_index, last_pl, color=color.new(#ff5252, 20), style=line.style_dotted, width=1)
+    int mid_bar = math.round((last_pl_bar + bar_index) / 2)
+    label.new(mid_bar, last_pl, "BoS ↓", style=label.style_label_up, color=color.new(color.black, 100), textcolor=color.new(#ff5252, 10), size=size.tiny)
+
+// Отслеживание HTF FVG и импульсного диапазона
+var float active_htf_bull_top = na, var float active_htf_bull_bot = na
+var float active_htf_bear_top = na, var float active_htf_bear_bot = na
+if htf_bull_fvg
+    active_htf_bull_top := htf_b_top, active_htf_bull_bot := htf_b_bot
+if htf_bear_fvg
+    active_htf_bear_top := htf_s_top, active_htf_bear_bot := htf_s_bot
+
+var float impulse_high = na, var float impulse_low = na
+var int impulse_dir = 0, var int bos_bar = na, var int start_bar = na
+var bool liq_swept = false
+
+if bear_bos and htf_trend == -1
+    impulse_high := last_ph, impulse_low := low, impulse_dir := -1
+    bos_bar := bar_index, start_bar := last_ph_bar
+    liq_swept := not req_liq_sweep or (not na(prev_ph) and impulse_high > prev_ph)
+
+if bull_bos and htf_trend == 1
+    impulse_low := last_pl, impulse_high := high, impulse_dir := 1
+    bos_bar := bar_index, start_bar := last_pl_bar
+    liq_swept := not req_liq_sweep or (not na(prev_pl) and impulse_low < prev_pl)
+
+if impulse_dir == -1 and low < impulse_low
+    impulse_low := low
+if impulse_dir == 1 and high > impulse_high
+    impulse_high := high
+
+float rng = impulse_high - impulse_low
+float p_0   = impulse_dir == -1 ? impulse_low : impulse_high
+float p_1   = impulse_dir == -1 ? impulse_high : impulse_low
+float p_05  = impulse_dir == -1 ? impulse_low + rng * 0.5 : impulse_high - rng * 0.5
+float p_min = impulse_dir == -1 ? impulse_low + rng * ote_min : impulse_high - rng * ote_min
+float p_trg = impulse_dir == -1 ? impulse_low + rng * ote_target : impulse_high - rng * ote_target
+float p_max = impulse_dir == -1 ? impulse_low + rng * ote_max : impulse_high - rng * ote_max
+
+bool ltf_fvg_ok = false
+float fvg_t = na, float fvg_b = na
+if impulse_dir == -1 and bear_fvg and bar_index >= bos_bar - 5 and s_bot <= p_max and s_top >= p_min
+    ltf_fvg_ok := true, fvg_t := s_top, fvg_b := s_bot
+if impulse_dir == 1 and bull_fvg and bar_index >= bos_bar - 5 and b_top >= p_max and b_bot <= p_min
+    ltf_fvg_ok := true, fvg_t := b_top, fvg_b := b_bot
+
+bool htf_fvg_ok = not use_htf_fvg or (impulse_dir == -1 and not na(active_htf_bear_top) and active_htf_bear_bot <= p_max and active_htf_bear_top >= p_min) or (impulse_dir == 1 and not na(active_htf_bull_top) and active_htf_bull_top >= p_max and active_htf_bull_bot <= p_min)
+bool valid_setup = liq_swept and ltf_fvg_ok and htf_fvg_ok
+
+var line l0 = na, var line l1 = na, var line l05 = na, var line lmin = na, var line ltrg = na, var line lmax = na
+var label lb0 = na, var label lb1 = na, var label lbmin = na, var label lbtrg = na, var label lbmax = na
+var box ote_bx = na, var box fvg_bx = na
+var line l_sl = na, var line l_tp = na, var label lb_ord = na
+
+if valid_setup and show_setup
+    line.delete(l0), line.delete(l1), line.delete(l05), line.delete(lmin), line.delete(ltrg), line.delete(lmax)
+    label.delete(lb0), label.delete(lb1), label.delete(lbmin), label.delete(lbtrg), label.delete(lbmax)
+    box.delete(ote_bx), box.delete(fvg_bx), line.delete(l_sl), line.delete(l_tp), label.delete(lb_ord)
+
+    int x1 = nz(start_bar, bos_bar), int x2 = bar_index + 30
+    if show_fib
+        l1 := line.new(x1, p_1, x2, p_1, color=color.new(color.gray, 50)), lb1 := label.new(x2, p_1, "1", style=label.style_none, textcolor=color.gray, size=size.small)
+        l0 := line.new(x1, p_0, x2, p_0, color=color.new(color.gray, 50)), lb0 := label.new(x2, p_0, "0", style=label.style_none, textcolor=color.gray, size=size.small)
+        l05 := line.new(x1, p_05, x2, p_05, color=color.new(color.gray, 70), style=line.style_dashed)
+        lmin := line.new(x1, p_min, x2, p_min, color=color.orange), lbmin := label.new(x2, p_min, str.tostring(ote_min), style=label.style_none, textcolor=color.orange, size=size.small)
+        ltrg := line.new(x1, p_trg, x2, p_trg, color=color.yellow, width=2), lbtrg := label.new(x2, p_trg, str.tostring(ote_target), style=label.style_none, textcolor=color.yellow, size=size.small)
+        lmax := line.new(x1, p_max, x2, p_max, color=color.orange), lbmax := label.new(x2, p_max, str.tostring(ote_max), style=label.style_none, textcolor=color.orange, size=size.small)
+        ote_bx := box.new(bos_bar, p_max, x2, p_min, bgcolor=color.new(color.orange, 90), border_color=na)
+
+    if show_fvg
+        fvg_bx := box.new(bar_index - 2, fvg_t, x2, fvg_b, bgcolor=color.new(#2962ff, 75), border_color=color.new(#2962ff, 30))
+
+    float risk = math.abs(p_1 - p_trg)
+    float tp_p = impulse_dir == -1 ? p_trg - risk * rr_ratio : p_trg + risk * rr_ratio
+    l_sl := line.new(bar_index, p_1, x2, p_1, color=color.red, style=line.style_dashed)
+    l_tp := line.new(bar_index, tp_p, x2, tp_p, color=color.green, style=line.style_dashed)
+    lb_ord := label.new(x2, tp_p, (impulse_dir == -1 ? "SHORT TP" : "LONG TP") + " (1:" + str.tostring(rr_ratio) + ")", style=label.style_label_left, color=color.new(#131722, 10), textcolor=color.green, size=size.tiny)
+
+// Компактная таблица MTF Bias (в стиле 1-го скриншота)
+bias_str(int b) => b == 1 ? "↑" : b == -1 ? "↓" : "—"
+bias_col(int b) => b == 1 ? #00e676 : b == -1 ? #ff5252 : color.gray
+
+var table tbl = table.new(position.top_right, 6, 3, bgcolor=color.new(#131722, 15), border_color=color.new(#2a2e39, 0), border_width=1)
+if barstate.islast and show_bias_tbl
+    table.cell(tbl, 0, 0, "MTF Bias & Setup", text_color=color.white, bgcolor=color.new(#2a2e39, 0), text_size=size.small)
+    table.merge_cells(tbl, 0, 0, 5, 0)
+
+    table.cell(tbl, 0, 1, "ТФ Bias", text_color=color.silver, text_size=size.small)
+    table.cell(tbl, 1, 1, "15m " + bias_str(bias_15m), text_color=bias_col(bias_15m), text_size=size.small)
+    table.cell(tbl, 2, 1, "1H " + bias_str(bias_1h), text_color=bias_col(bias_1h), text_size=size.small)
+    table.cell(tbl, 3, 1, "4H " + bias_str(bias_4h), text_color=bias_col(bias_4h), text_size=size.small)
+    table.cell(tbl, 4, 1, "1D " + bias_str(bias_1d), text_color=bias_col(bias_1d), text_size=size.small)
+    table.cell(tbl, 5, 1, "1W " + bias_str(bias_1w), text_color=bias_col(bias_1w), text_size=size.small)
+
+    table.cell(tbl, 0, 2, "Факторы", text_color=color.silver, text_size=size.small)
+    table.cell(tbl, 1, 2, "HTF " + (htf_trend != 0 ? "✔" : "✖"), text_color=htf_trend != 0 ? #00e676 : #ff5252, text_size=size.small)
+    table.cell(tbl, 2, 2, "BOS " + (impulse_dir != 0 ? "✔" : "✖"), text_color=impulse_dir != 0 ? #00e676 : #ff5252, text_size=size.small)
+    table.cell(tbl, 3, 2, "Sweep " + (liq_swept ? "✔" : "✖"), text_color=liq_swept ? #00e676 : #ff5252, text_size=size.small)
+    table.cell(tbl, 4, 2, "FVG " + (ltf_fvg_ok ? "✔" : "✖"), text_color=ltf_fvg_ok ? #00e676 : #ff5252, text_size=size.small)
+    table.cell(tbl, 5, 2, "OTE " + str.tostring(ote_target), text_color=color.yellow, text_size=size.small)
