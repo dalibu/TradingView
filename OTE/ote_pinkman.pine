@@ -3,7 +3,7 @@ indicator("SMC OTE + FVG + Structure [Pinkman Pro]", overlay=true, max_boxes_cou
 
 grp_htf = "1. Старший таймфрейм (HTF)"
 htf_tf = input.timeframe("240", "Таймфрейм контекста (по умолч. 4H)", group=grp_htf)
-use_htf_fvg = input.bool(true, "Учитывать FVG со старшего ТФ", group=grp_htf)
+use_htf_fvg = input.bool(false, "Учитывать FVG со старшего ТФ (строгий фильтр)", group=grp_htf)
 
 grp_str = "2. Структура и Ликвидность"
 fractal_len = input.int(5, "Период фрактала (баров слева/справа)", minval=2, group=grp_str)
@@ -118,16 +118,23 @@ if htf_bull_fvg
 if htf_bear_fvg
     active_htf_bear_top := htf_s_top, active_htf_bear_bot := htf_s_bot
 
+var float last_bear_fvg_t = na, var float last_bear_fvg_b = na, var int last_bear_fvg_bar = na
+var float last_bull_fvg_t = na, var float last_bull_fvg_b = na, var int last_bull_fvg_bar = na
+if bear_fvg
+    last_bear_fvg_t := s_top, last_bear_fvg_b := s_bot, last_bear_fvg_bar := bar_index - 2
+if bull_fvg
+    last_bull_fvg_t := b_top, last_bull_fvg_b := b_bot, last_bull_fvg_bar := bar_index - 2
+
 var float impulse_high = na, var float impulse_low = na
 var int impulse_dir = 0, var int bos_bar = na, var int start_bar = na
 var bool liq_swept = false
 
-if bear_bos and htf_trend == -1
+if bear_bos and (htf_trend == -1 or htf_trend == 0)
     impulse_high := last_ph, impulse_low := low, impulse_dir := -1
     bos_bar := bar_index, start_bar := last_ph_bar
     liq_swept := not req_liq_sweep or (not na(prev_ph) and impulse_high > prev_ph)
 
-if bull_bos and htf_trend == 1
+if bull_bos and (htf_trend == 1 or htf_trend == 0)
     impulse_low := last_pl, impulse_high := high, impulse_dir := 1
     bos_bar := bar_index, start_bar := last_pl_bar
     liq_swept := not req_liq_sweep or (not na(prev_pl) and impulse_low < prev_pl)
@@ -144,40 +151,41 @@ float p_05  = impulse_dir == -1 ? impulse_low + rng * 0.5 : impulse_high - rng *
 float p_min = impulse_dir == -1 ? impulse_low + rng * ote_min : impulse_high - rng * ote_min
 float p_trg = impulse_dir == -1 ? impulse_low + rng * ote_target : impulse_high - rng * ote_target
 float p_max = impulse_dir == -1 ? impulse_low + rng * ote_max : impulse_high - rng * ote_max
+float ote_top = math.max(p_min, p_max), float ote_bot = math.min(p_min, p_max)
 
 bool ltf_fvg_ok = false
-float fvg_t = na, float fvg_b = na
-if impulse_dir == -1 and bear_fvg and bar_index >= bos_bar - 5 and s_bot <= p_max and s_top >= p_min
-    ltf_fvg_ok := true, fvg_t := s_top, fvg_b := s_bot
-if impulse_dir == 1 and bull_fvg and bar_index >= bos_bar - 5 and b_top >= p_max and b_bot <= p_min
-    ltf_fvg_ok := true, fvg_t := b_top, fvg_b := b_bot
+float fvg_t = na, float fvg_b = na, int fvg_x = na
+if impulse_dir == -1 and not na(last_bear_fvg_t) and last_bear_fvg_bar >= nz(start_bar, 0) and last_bear_fvg_b <= ote_top and last_bear_fvg_t >= ote_bot
+    ltf_fvg_ok := true, fvg_t := last_bear_fvg_t, fvg_b := last_bear_fvg_b, fvg_x := last_bear_fvg_bar
+if impulse_dir == 1 and not na(last_bull_fvg_t) and last_bull_fvg_bar >= nz(start_bar, 0) and last_bull_fvg_b <= ote_top and last_bull_fvg_t >= ote_bot
+    ltf_fvg_ok := true, fvg_t := last_bull_fvg_t, fvg_b := last_bull_fvg_b, fvg_x := last_bull_fvg_bar
 
-bool htf_fvg_ok = not use_htf_fvg or (impulse_dir == -1 and not na(active_htf_bear_top) and active_htf_bear_bot <= p_max and active_htf_bear_top >= p_min) or (impulse_dir == 1 and not na(active_htf_bull_top) and active_htf_bull_top >= p_max and active_htf_bull_bot <= p_min)
-bool valid_setup = liq_swept and ltf_fvg_ok and htf_fvg_ok
+bool htf_fvg_ok = not use_htf_fvg or (impulse_dir == -1 and not na(active_htf_bear_top) and active_htf_bear_bot <= ote_top and active_htf_bear_top >= ote_bot) or (impulse_dir == 1 and not na(active_htf_bull_top) and active_htf_bull_bot <= ote_top and active_htf_bull_top >= ote_bot)
+bool valid_setup = impulse_dir != 0 and liq_swept and ltf_fvg_ok and htf_fvg_ok
 
 var line l0 = na, var line l1 = na, var line l05 = na, var line lmin = na, var line ltrg = na, var line lmax = na
 var label lb0 = na, var label lb1 = na, var label lbmin = na, var label lbtrg = na, var label lbmax = na
 var box ote_bx = na, var box fvg_bx = na
 var line l_sl = na, var line l_tp = na, var label lb_ord = na
 
-if valid_setup and show_setup
+if barstate.islast and impulse_dir != 0 and show_fib
     line.delete(l0), line.delete(l1), line.delete(l05), line.delete(lmin), line.delete(ltrg), line.delete(lmax)
     label.delete(lb0), label.delete(lb1), label.delete(lbmin), label.delete(lbtrg), label.delete(lbmax)
-    box.delete(ote_bx), box.delete(fvg_bx), line.delete(l_sl), line.delete(l_tp), label.delete(lb_ord)
+    box.delete(ote_bx)
+    int x1 = nz(start_bar, bos_bar), int x2 = bar_index + 25
+    l1 := line.new(x1, p_1, x2, p_1, color=color.new(color.gray, 40)), lb1 := label.new(x2, p_1, "1", style=label.style_none, textcolor=color.gray, size=size.small)
+    l0 := line.new(x1, p_0, x2, p_0, color=color.new(color.gray, 40)), lb0 := label.new(x2, p_0, "0", style=label.style_none, textcolor=color.gray, size=size.small)
+    l05 := line.new(x1, p_05, x2, p_05, color=color.new(color.gray, 65), style=line.style_dashed)
+    lmin := line.new(x1, p_min, x2, p_min, color=color.orange), lbmin := label.new(x2, p_min, str.tostring(ote_min), style=label.style_none, textcolor=color.orange, size=size.small)
+    ltrg := line.new(x1, p_trg, x2, p_trg, color=color.yellow, width=2), lbtrg := label.new(x2, p_trg, str.tostring(ote_target), style=label.style_none, textcolor=color.yellow, size=size.small)
+    lmax := line.new(x1, p_max, x2, p_max, color=color.orange), lbmax := label.new(x2, p_max, str.tostring(ote_max), style=label.style_none, textcolor=color.orange, size=size.small)
+    ote_bx := box.new(bos_bar, ote_top, x2, ote_bot, bgcolor=color.new(color.orange, 88), border_color=na)
 
-    int x1 = nz(start_bar, bos_bar), int x2 = bar_index + 30
-    if show_fib
-        l1 := line.new(x1, p_1, x2, p_1, color=color.new(color.gray, 50)), lb1 := label.new(x2, p_1, "1", style=label.style_none, textcolor=color.gray, size=size.small)
-        l0 := line.new(x1, p_0, x2, p_0, color=color.new(color.gray, 50)), lb0 := label.new(x2, p_0, "0", style=label.style_none, textcolor=color.gray, size=size.small)
-        l05 := line.new(x1, p_05, x2, p_05, color=color.new(color.gray, 70), style=line.style_dashed)
-        lmin := line.new(x1, p_min, x2, p_min, color=color.orange), lbmin := label.new(x2, p_min, str.tostring(ote_min), style=label.style_none, textcolor=color.orange, size=size.small)
-        ltrg := line.new(x1, p_trg, x2, p_trg, color=color.yellow, width=2), lbtrg := label.new(x2, p_trg, str.tostring(ote_target), style=label.style_none, textcolor=color.yellow, size=size.small)
-        lmax := line.new(x1, p_max, x2, p_max, color=color.orange), lbmax := label.new(x2, p_max, str.tostring(ote_max), style=label.style_none, textcolor=color.orange, size=size.small)
-        ote_bx := box.new(bos_bar, p_max, x2, p_min, bgcolor=color.new(color.orange, 90), border_color=na)
-
-    if show_fvg
-        fvg_bx := box.new(bar_index - 2, fvg_t, x2, fvg_b, bgcolor=color.new(#2962ff, 75), border_color=color.new(#2962ff, 30))
-
+if barstate.islast and valid_setup and show_setup
+    box.delete(fvg_bx), line.delete(l_sl), line.delete(l_tp), label.delete(lb_ord)
+    int x2 = bar_index + 25
+    if show_fvg and not na(fvg_x)
+        fvg_bx := box.new(fvg_x, fvg_t, x2, fvg_b, bgcolor=color.new(#2962ff, 75), border_color=color.new(#2962ff, 30))
     float risk = math.abs(p_1 - p_trg)
     float tp_p = impulse_dir == -1 ? p_trg - risk * rr_ratio : p_trg + risk * rr_ratio
     l_sl := line.new(bar_index, p_1, x2, p_1, color=color.red, style=line.style_dashed)
