@@ -129,16 +129,24 @@ var float impulse_high = na, var float impulse_low = na
 var int impulse_dir = 0, var int bos_bar = na, var int start_bar = na
 var bool liq_swept = false
 
-if bear_bos and (htf_trend == -1 or htf_trend == 0)
-    impulse_high := last_ph, impulse_low := low, impulse_dir := -1
-    bos_bar := bar_index, start_bar := last_ph_bar
+// Всегда обновляем диапазон на самый свежий импульс (последний BoS от текущей цены влево)
+if bear_bos
+    impulse_high := last_ph
+    impulse_low := low
+    impulse_dir := -1
+    bos_bar := bar_index
+    start_bar := last_ph_bar
     liq_swept := not req_liq_sweep or (not na(prev_ph) and impulse_high > prev_ph)
 
-if bull_bos and (htf_trend == 1 or htf_trend == 0)
-    impulse_low := last_pl, impulse_high := high, impulse_dir := 1
-    bos_bar := bar_index, start_bar := last_pl_bar
+if bull_bos
+    impulse_low := last_pl
+    impulse_high := high
+    impulse_dir := 1
+    bos_bar := bar_index
+    start_bar := last_pl_bar
     liq_swept := not req_liq_sweep or (not na(prev_pl) and impulse_low < prev_pl)
 
+// Тянем уровень 0 за ценой, пока импульс продолжается
 if impulse_dir == -1 and low < impulse_low
     impulse_low := low
 if impulse_dir == 1 and high > impulse_high
@@ -161,7 +169,8 @@ if impulse_dir == 1 and not na(last_bull_fvg_t) and last_bull_fvg_bar >= nz(star
     ltf_fvg_ok := true, fvg_t := last_bull_fvg_t, fvg_b := last_bull_fvg_b, fvg_x := last_bull_fvg_bar
 
 bool htf_fvg_ok = not use_htf_fvg or (impulse_dir == -1 and not na(active_htf_bear_top) and active_htf_bear_bot <= ote_top and active_htf_bear_top >= ote_bot) or (impulse_dir == 1 and not na(active_htf_bull_top) and active_htf_bull_bot <= ote_top and active_htf_bull_top >= ote_bot)
-bool valid_setup = impulse_dir != 0 and liq_swept and ltf_fvg_ok and htf_fvg_ok
+bool htf_aligned = (impulse_dir == 1 and htf_trend == 1) or (impulse_dir == -1 and htf_trend == -1)
+bool valid_setup = impulse_dir != 0 and htf_aligned and liq_swept and ltf_fvg_ok and htf_fvg_ok
 
 var line l0 = na, var line l1 = na, var line l05 = na, var line lmin = na, var line ltrg = na, var line lmax = na
 var label lb0 = na, var label lb1 = na, var label lbmin = na, var label lbtrg = na, var label lbmax = na
@@ -209,7 +218,7 @@ if barstate.islast and show_bias_tbl
     table.cell(tbl, 5, 1, "1W " + bias_str(bias_1w), text_color=bias_col(bias_1w), text_size=size.small)
 
     table.cell(tbl, 0, 2, "Факторы", text_color=color.silver, text_size=size.small)
-    table.cell(tbl, 1, 2, "HTF " + (htf_trend != 0 ? "✔" : "✖"), text_color=htf_trend != 0 ? #00e676 : #ff5252, text_size=size.small)
+    table.cell(tbl, 1, 2, "HTF " + (htf_aligned ? "✔" : "✖"), text_color=htf_aligned ? #00e676 : #ff5252, text_size=size.small)
     table.cell(tbl, 2, 2, "BOS " + (impulse_dir != 0 ? "✔" : "✖"), text_color=impulse_dir != 0 ? #00e676 : #ff5252, text_size=size.small)
     table.cell(tbl, 3, 2, "Sweep " + (liq_swept ? "✔" : "✖"), text_color=liq_swept ? #00e676 : #ff5252, text_size=size.small)
     table.cell(tbl, 4, 2, "FVG " + (ltf_fvg_ok ? "✔" : "✖"), text_color=ltf_fvg_ok ? #00e676 : #ff5252, text_size=size.small)
