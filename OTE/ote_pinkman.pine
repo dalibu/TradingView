@@ -132,29 +132,35 @@ if bull_fvg
 var float impulse_high = na, var float impulse_low = na
 var int impulse_dir = 0, var int bos_bar = na, var int start_bar = na
 var bool liq_swept = false
+var bool bos_pending = false
 
-// Всегда обновляем диапазон на самый свежий импульс (последний BoS от текущей цены влево)
+// 1. Фиксируем факт слома структуры (BoS), но ждём подтверждения фрактала конца импульса
 if bear_bos
     impulse_high := last_ph
-    impulse_low := low
     impulse_dir := -1
     bos_bar := bar_index
     start_bar := last_ph_bar
+    bos_pending := true
     liq_swept := not req_liq_sweep or (not na(prev_ph) and impulse_high > prev_ph)
 
 if bull_bos
     impulse_low := last_pl
-    impulse_high := high
     impulse_dir := 1
     bos_bar := bar_index
     start_bar := last_pl_bar
+    bos_pending := true
     liq_swept := not req_liq_sweep or (not na(prev_pl) and impulse_low < prev_pl)
 
-// Тянем уровень 0 за ценой, пока импульс продолжается
-if impulse_dir == -1 and low < impulse_low
-    impulse_low := low
-if impulse_dir == 1 and high > impulse_high
-    impulse_high := high
+// 2. Устанавливаем уровень 0 ТОЛЬКО когда сформируется подтверждённый фрактал (5 баров справа)
+if impulse_dir == -1 and not na(pl) and (bar_index - fractal_len) > nz(start_bar, 0)
+    if bos_pending or pl < impulse_low
+        impulse_low := pl
+        bos_pending := false
+
+if impulse_dir == 1 and not na(ph) and (bar_index - fractal_len) > nz(start_bar, 0)
+    if bos_pending or ph > impulse_high
+        impulse_high := ph
+        bos_pending := false
 
 float rng = impulse_high - impulse_low
 float p_0   = impulse_dir == -1 ? impulse_low : impulse_high
@@ -174,14 +180,14 @@ if impulse_dir == 1 and not na(last_bull_fvg_t) and last_bull_fvg_bar >= nz(star
 
 bool htf_fvg_ok = not use_htf_fvg or (impulse_dir == -1 and not na(active_htf_bear_top) and active_htf_bear_bot <= ote_top and active_htf_bear_top >= ote_bot) or (impulse_dir == 1 and not na(active_htf_bull_top) and active_htf_bull_bot <= ote_top and active_htf_bull_top >= ote_bot)
 bool htf_aligned = (impulse_dir == 1 and htf_trend == 1) or (impulse_dir == -1 and htf_trend == -1)
-bool valid_setup = impulse_dir != 0 and htf_aligned and liq_swept and ltf_fvg_ok and htf_fvg_ok
+bool valid_setup = impulse_dir != 0 and not bos_pending and htf_aligned and liq_swept and ltf_fvg_ok and htf_fvg_ok
 
 var line l0 = na, var line l1 = na, var line l05 = na, var line lmin = na, var line ltrg = na, var line lmax = na
 var label lb0 = na, var label lb1 = na, var label lbmin = na, var label lbtrg = na, var label lbmax = na
 var box ote_bx = na, var box fvg_bx = na
 var line l_sl = na, var line l_tp = na, var label lb_ord = na
 
-if barstate.islast and impulse_dir != 0 and show_fib
+if barstate.islast and impulse_dir != 0 and not bos_pending and not na(impulse_high) and not na(impulse_low) and show_fib
     line.delete(l0), line.delete(l1), line.delete(l05), line.delete(lmin), line.delete(ltrg), line.delete(lmax)
     label.delete(lb0), label.delete(lb1), label.delete(lbmin), label.delete(lbtrg), label.delete(lbmax)
     box.delete(ote_bx)
