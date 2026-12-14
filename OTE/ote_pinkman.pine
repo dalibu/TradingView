@@ -33,7 +33,8 @@ rr_tp3   = input.float(3.0, "TP3 (R)", step=0.1, minval=0.5, inline="tp3", group
 
 grp_vis = "4. Визуализация"
 show_fallback_fib = input.bool(false, "Показывать сетку свежего свинга, если сетап не найден", group=grp_vis)
-show_fractals = input.bool(true, "Показывать фракталы (HH/HL/LH/LL)", group=grp_vis)
+show_fractals = input.bool(true, "Показывать фракталы (точки)", inline="frac", group=grp_vis)
+show_fractal_lbl = input.bool(true, "Подписи (HH/HL/LH/LL)", inline="frac", group=grp_vis)
 show_bos = input.bool(true, "Показывать линии BoS", group=grp_vis)
 show_fib = input.bool(true, "Показывать сетку Фибоначчи и OTE", group=grp_vis)
 show_setup = input.bool(true, "Показывать лимитный ордер (Entry/SL/TP)", group=grp_vis)
@@ -132,13 +133,13 @@ int bias_1w  = request.security(syminfo.tickerid, "W", get_bias_only(fractal_len
 [bull_fvg, b_top, b_bot, bear_fvg, s_top, s_bot] = detect_fvg()
 
 // Отрисовка фракталов HH / HL / LH / LL как на референсе
-if show_fractals and not na(ph)
+if show_fractals and show_fractal_lbl and not na(ph)
     bool is_hh = na(prev_ph) or ph > prev_ph
     string lbl_txt = is_hh ? "HH" : "LH"
     color lbl_col = is_hh ? col_bull_str : col_bear_str
     label.new(bar_index - fractal_len, ph, lbl_txt, style=label.style_label_down, color=color.new(color.black, 100), textcolor=lbl_col, size=size.tiny)
 
-if show_fractals and not na(pl)
+if show_fractals and show_fractal_lbl and not na(pl)
     bool is_hl = na(prev_pl) or pl > prev_pl
     string lbl_txt = is_hl ? "HL" : "LL"
     color lbl_col = is_hl ? col_bull_str : col_bear_str
