@@ -39,7 +39,7 @@ show_fvg = input.bool(true, "Показывать FVG в зоне OTE", group=gr
 show_setup = input.bool(true, "Показывать лимитный ордер (Entry/SL/TP)", group=grp_vis)
 show_bias_tbl = input.bool(true, "Показывать таблицу Bias MTF", group=grp_vis)
 zones_lookback = input.int(150, "Глубина отображения зон (свечей)", minval=20, maxval=1000, group=grp_vis)
-show_all_fvg = input.bool(true, "Показывать все FVG", group=grp_vis)
+show_all_fvg = input.bool(true, "Показывать FVG", group=grp_vis)
 show_ifvg = input.bool(true, "Показывать IFVG (инверсия FVG)", group=grp_vis)
 show_ob = input.bool(true, "Показывать Order Blocks (OB)", group=grp_vis)
 
@@ -235,7 +235,7 @@ var array<ZoneObj> fvg_list = array.new<ZoneObj>()
 var array<ZoneObj> ob_list  = array.new<ZoneObj>()
 
 // Создание нового FVG
-if (show_all_fvg or show_ifvg) and (bull_fvg or bear_fvg)
+if bull_fvg or bear_fvg
     int d = bull_fvg ? 1 : -1
     float t = bull_fvg ? b_top : s_top
     float b = bull_fvg ? b_bot : s_bot
@@ -266,9 +266,9 @@ if array.size(fvg_list) > 0
         bool inv_to_bear = not z.is_ifvg and z.dir == 1 and close < z.bot and bar_index > z.start_bar + 2
         bool inv_to_bull = not z.is_ifvg and z.dir == -1 and close > z.top and bar_index > z.start_bar + 2
         if inv_to_bear or inv_to_bull
+            z.is_ifvg := true
+            z.dir := inv_to_bull ? 1 : -1
             if show_ifvg
-                z.is_ifvg := true
-                z.dir := inv_to_bull ? 1 : -1
                 if na(z.bx)
                     float m = (z.top + z.bot) / 2
                     z.bx := box.new(bar_index, z.top, bar_index, z.bot, bgcolor=color.new(#ab47bc, 88), border_color=color.new(#ab47bc, 60))
@@ -280,10 +280,10 @@ if array.size(fvg_list) > 0
             else
                 if not na(z.bx)
                     box.delete(z.bx)
+                    z.bx := na
                 if not na(z.mid)
                     line.delete(z.mid)
-                array.remove(fvg_list, i)
-                continue
+                    z.mid := na
         else if bar_index > z.start_bar + 2
             // Проверяем перекрытие зоны телом свечи на заданный % (Mitigation) для FVG и IFVG
             float pen_pct = z.dir == 1 ? ((z.top - body_lo) / z_h) * 100.0 : ((body_hi - z.bot) / z_h) * 100.0
