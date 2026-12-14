@@ -7,7 +7,8 @@ use_htf_fvg = input.bool(false, "Учитывать FVG со старшего Т
 
 grp_str = "2. Структура и Ликвидность"
 fractal_len = input.int(5, "Период фрактала (баров слева/справа)", minval=2, group=grp_str)
-req_liq_sweep = input.bool(true, "Требовать снятие ликвидности перед BOS", group=grp_str)
+req_liq_sweep = input.bool(false, "Требовать снятие ликвидности (строгий режим)", group=grp_str)
+end_fractal_len = input.int(3, "Свечей справа для фиксации конца импульса", minval=1, maxval=5, group=grp_str)
 max_swings = input.int(5, "Глубина поиска свингов назад", minval=1, maxval=20, group=grp_str)
 max_atr_mult = input.float(15.0, "Макс. ширина диапазона (в ATR)", minval=3.0, step=1.0, group=grp_str)
 
@@ -18,7 +19,8 @@ ote_max = input.float(0.786, "Конец зоны OTE", step=0.01, group=grp_ote
 rr_ratio = input.float(3.0, "Соотношение Risk/Reward (TP)", step=0.5, group=grp_ote)
 
 grp_vis = "4. Визуализация"
-show_fallback_fib = input.bool(true, "Показывать сетку свежего свинга, если сетап не найден", group=grp_vis)
+show_fallback_fib = input.bool(false, "Показывать сетку свежего свинга, если сетап не найден", group=grp_vis)
+skip_tested_ote = input.bool(true, "Пропускать свинги, где цена уже зашла за зону OTE", group=grp_str)
 show_fractals = input.bool(true, "Показывать фракталы (HH/HL/LH/LL)", group=grp_vis)
 show_bos = input.bool(true, "Показывать линии BoS", group=grp_vis)
 show_fib = input.bool(true, "Показывать сетку Фибоначчи и OTE", group=grp_vis)
@@ -144,6 +146,8 @@ type SwingObj
 
 var array<SwingObj> swing_history = array.new<SwingObj>()
 float atr_val = ta.atr(14)
+float fast_ph = ta.pivothigh(high, fractal_len, end_fractal_len)
+float fast_pl = ta.pivotlow(low, fractal_len, end_fractal_len)
 var float impulse_high = na, var float impulse_low = na
 var int impulse_dir = 0, var int bos_bar = na, var int start_bar = na
 var bool liq_swept = false
@@ -166,24 +170,24 @@ if bull_bos
     bos_pending := true
     liq_swept := not req_liq_sweep or (not na(prev_pl) and impulse_low < prev_pl)
 
-if impulse_dir == -1 and not na(pl) and (bar_index - fractal_len) > nz(start_bar, 0)
-    if bos_pending or pl < impulse_low
-        impulse_low := pl
+if impulse_dir == -1 and not na(fast_pl) and (bar_index - end_fractal_len) > nz(start_bar, 0)
+    if bos_pending or fast_pl < impulse_low
+        impulse_low := fast_pl
         if bos_pending
-            array.unshift(swing_history, SwingObj.new(-1, impulse_high, impulse_low, nz(start_bar, bos_bar), bos_bar, bar_index - fractal_len, liq_swept, false))
+            array.unshift(swing_history, SwingObj.new(-1, impulse_high, impulse_low, nz(start_bar, bos_bar), bos_bar, bar_index - end_fractal_len, liq_swept, false))
         else if array.size(swing_history) > 0
             SwingObj top_sw = array.get(swing_history, 0)
-            top_sw.lo := impulse_low, top_sw.end_bar := bar_index - fractal_len
+            top_sw.lo := impulse_low, top_sw.end_bar := bar_index - end_fractal_len
         bos_pending := false
 
-if impulse_dir == 1 and not na(ph) and (bar_index - fractal_len) > nz(start_bar, 0)
-    if bos_pending or ph > impulse_high
-        impulse_high := ph
+if impulse_dir == 1 and not na(fast_ph) and (bar_index - end_fractal_len) > nz(start_bar, 0)
+    if bos_pending or fast_ph > impulse_high
+        impulse_high := fast_ph
         if bos_pending
-            array.unshift(swing_history, SwingObj.new(1, impulse_high, impulse_low, nz(start_bar, bos_bar), bos_bar, bar_index - fractal_len, liq_swept, false))
+            array.unshift(swing_history, SwingObj.new(1, impulse_high, impulse_low, nz(start_bar, bos_bar), bos_bar, bar_index - end_fractal_len, liq_swept, false))
         else if array.size(swing_history) > 0
             SwingObj top_sw = array.get(swing_history, 0)
-            top_sw.hi := impulse_high, top_sw.end_bar := bar_index - fractal_len
+            top_sw.hi := impulse_high, top_sw.end_bar := bar_index - end_fractal_len
         bos_pending := false
 
 if array.size(swing_history) > 25
@@ -192,8 +196,14 @@ if array.size(swing_history) > 25
 if array.size(swing_history) > 0
     for i = 0 to array.size(swing_history) - 1
         SwingObj sw = array.get(swing_history, i)
-        if not sw.invalidated and ((sw.dir == -1 and close > sw.hi) or (sw.dir == 1 and close < sw.lo))
-            sw.invalidated := true
+        if not sw.invalidated
+            float r_sw = sw.hi - sw.lo
+            float trg_lvl = sw.dir == -1 ? sw.lo + r_sw * ote_max : sw.hi - r_sw * ote_max
+            // Свинг инвалидируется, если: 1) пробит SL (hi/lo) или 2) цена уже протестировала уровень 0.705 после завершения импульса
+            bool sl_hit = (sw.dir == -1 and high > sw.hi) or (sw.dir == 1 and low < sw.lo)
+            bool already_tested = bar_index > sw.end_bar + end_fractal_len and ((sw.dir == -1 and high >= trg_lvl) or (sw.dir == 1 and low <= trg_lvl))
+            if sl_hit or (skip_tested_ote and already_tested)
+                sw.invalidated := true
 
 // ==========================================
 // ОТРИСОВКА FVG, IFVG И OB СО СРЕДНИМИ ЛИНИЯМИ
@@ -320,6 +330,11 @@ if barstate.islast and array.size(swing_history) > 0
         float _p_max = sw.dir == -1 ? sw.lo + r * ote_max : sw.hi - r * ote_max
         float _ote_t = math.max(_p_min, _p_max), float _ote_b = math.min(_p_min, _p_max)
 
+        // Отбрасываем свинг, если цена уже провалилась за дальнюю границу OTE (0.786)
+        bool price_past_ote = (sw.dir == 1 and close < _ote_b) or (sw.dir == -1 and close > _ote_t)
+        if skip_tested_ote and price_past_ote
+            continue
+
         bool has_fvg = false
         float ft = na, float fb = na, int fx = na
         if array.size(fvg_list) > 0
@@ -341,7 +356,10 @@ if barstate.islast and array.size(swing_history) > 0
         for i = 0 to limit
             SwingObj sw = array.get(swing_history, i)
             float r = sw.hi - sw.lo
-            if not sw.invalidated and r > 0 and r <= atr_val * max_atr_mult
+            float _f_min = sw.dir == -1 ? sw.lo + r * ote_min : sw.hi - r * ote_min
+            float _f_max = sw.dir == -1 ? sw.lo + r * ote_max : sw.hi - r * ote_max
+            bool _f_past = skip_tested_ote and ((sw.dir == 1 and close < math.min(_f_min, _f_max)) or (sw.dir == -1 and close > math.max(_f_min, _f_max)))
+            if not sw.invalidated and not _f_past and r > 0 and r <= atr_val * max_atr_mult
                 selected_sw := sw
                 htf_aligned := (sw.dir == 1 and htf_trend == 1) or (sw.dir == -1 and htf_trend == -1)
                 break
@@ -387,10 +405,10 @@ if barstate.islast and not na(selected_sw)
 bias_str(int b) => b == 1 ? "↑" : b == -1 ? "↓" : "—"
 bias_col(int b) => b == 1 ? #00e676 : b == -1 ? #ff5252 : color.gray
 
-var table tbl = table.new(position.top_right, 6, 3, bgcolor=color.new(#131722, 15), border_color=color.new(#2a2e39, 0), border_width=1)
+var table tbl = table.new(position.top_right, 7, 3, bgcolor=color.new(#131722, 15), border_color=color.new(#2a2e39, 0), border_width=1)
 if barstate.islast and show_bias_tbl
     table.cell(tbl, 0, 0, "MTF Bias & Setup", text_color=color.white, bgcolor=color.new(#2a2e39, 0), text_size=size.small)
-    table.merge_cells(tbl, 0, 0, 5, 0)
+    table.merge_cells(tbl, 0, 0, 6, 0)
 
     table.cell(tbl, 0, 1, "ТФ Bias", text_color=color.silver, text_size=size.small)
     table.cell(tbl, 1, 1, "15m " + bias_str(bias_15m), text_color=bias_col(bias_15m), text_size=size.small)
@@ -398,10 +416,27 @@ if barstate.islast and show_bias_tbl
     table.cell(tbl, 3, 1, "4H " + bias_str(bias_4h), text_color=bias_col(bias_4h), text_size=size.small)
     table.cell(tbl, 4, 1, "1D " + bias_str(bias_1d), text_color=bias_col(bias_1d), text_size=size.small)
     table.cell(tbl, 5, 1, "1W " + bias_str(bias_1w), text_color=bias_col(bias_1w), text_size=size.small)
+    table.cell(tbl, 6, 1, "OTE " + str.tostring(ote_target), text_color=color.yellow, text_size=size.small)
+
+    bool has_sw = not na(selected_sw)
+    string sweep_txt = not req_liq_sweep ? "Sweep —" : ((has_sw and selected_sw.swept) ? "Sweep ✔" : "Sweep ✖")
+    color sweep_col  = not req_liq_sweep ? color.gray : ((has_sw and selected_sw.swept) ? #00e676 : #ff5252)
+
+    bool htf_fvg_hit = false
+    if has_sw
+        float _r = selected_sw.hi - selected_sw.lo
+        float _p1 = selected_sw.dir == -1 ? selected_sw.lo + _r * ote_min : selected_sw.hi - _r * ote_min
+        float _p2 = selected_sw.dir == -1 ? selected_sw.lo + _r * ote_max : selected_sw.hi - _r * ote_max
+        float _ot = math.max(_p1, _p2), float _ob = math.min(_p1, _p2)
+        htf_fvg_hit := (selected_sw.dir == -1 and not na(active_htf_bear_top) and active_htf_bear_bot <= _ot and active_htf_bear_top >= _ob) or (selected_sw.dir == 1 and not na(active_htf_bull_top) and active_htf_bull_bot <= _ot and active_htf_bull_top >= _ob)
+
+    string hfvg_txt = not use_htf_fvg ? "HTF FVG —" : (htf_fvg_hit ? "HTF FVG ✔" : "HTF FVG ✖")
+    color hfvg_col  = not use_htf_fvg ? color.gray : (htf_fvg_hit ? #00e676 : #ff5252)
 
     table.cell(tbl, 0, 2, "Факторы", text_color=color.silver, text_size=size.small)
     table.cell(tbl, 1, 2, "HTF " + (htf_aligned ? "✔" : "✖"), text_color=htf_aligned ? #00e676 : #ff5252, text_size=size.small)
-    table.cell(tbl, 2, 2, "BOS " + (not na(selected_sw) ? "✔" : "✖"), text_color=impulse_dir != 0 ? #00e676 : #ff5252, text_size=size.small)
-    table.cell(tbl, 3, 2, "Sweep " + ((not na(selected_sw) and selected_sw.swept) ? "✔" : "✖"), text_color=liq_swept ? #00e676 : #ff5252, text_size=size.small)
+    table.cell(tbl, 2, 2, "BOS " + (has_sw ? "✔" : "✖"), text_color=has_sw ? #00e676 : #ff5252, text_size=size.small)
+    table.cell(tbl, 3, 2, sweep_txt, text_color=sweep_col, text_size=size.small)
     table.cell(tbl, 4, 2, "FVG " + (ltf_fvg_ok ? "✔" : "✖"), text_color=ltf_fvg_ok ? #00e676 : #ff5252, text_size=size.small)
-    table.cell(tbl, 5, 2, "OTE " + str.tostring(ote_target), text_color=color.yellow, text_size=size.small)
+    table.cell(tbl, 5, 2, hfvg_txt, text_color=hfvg_col, text_size=size.small)
+    table.cell(tbl, 6, 2, found_valid ? "VALID ✔" : "WAIT ✖", text_color=found_valid ? #00e676 : #ff5252, text_size=size.small)
