@@ -392,14 +392,14 @@ if barstate.islast and array.size(swing_history) > 0
                 break
 
 var line l0 = na, var line l1 = na, var line l05 = na, var line lmin = na, var line ltrg = na, var line lmax = na
-var label lb0 = na, var label lb1 = na, var label lbmin = na, var label lbtrg = na, var label lbmax = na
+var label lb0 = na, var label lb1 = na, var label lbmin = na, var label lbtrg = na, var label lbmax = na, var label lb_sl = na
 var box ote_bx = na, var line l_sl = na
 var line l_tp1 = na, var line l_tp2 = na, var line l_tp3 = na
 var label lb_tp1 = na, var label lb_tp2 = na, var label lb_tp3 = na
 
 if barstate.islast and not na(selected_sw)
     line.delete(l0), line.delete(l1), line.delete(l05), line.delete(lmin), line.delete(ltrg), line.delete(lmax)
-    label.delete(lb0), label.delete(lb1), label.delete(lbmin), label.delete(lbtrg), label.delete(lbmax)
+    label.delete(lb0), label.delete(lb1), label.delete(lbmin), label.delete(lbtrg), label.delete(lbmax), label.delete(lb_sl)
     box.delete(ote_bx), line.delete(l_sl)
     line.delete(l_tp1), line.delete(l_tp2), line.delete(l_tp3)
     label.delete(lb_tp1), label.delete(lb_tp2), label.delete(lb_tp3)
@@ -419,39 +419,45 @@ if barstate.islast and not na(selected_sw)
     _st_trg   = get_line_style(st_ote_line)
     _st_bnd   = get_line_style(st_ote_bound)
 
+    color tr_bg = color.new(color.black, 100)
+    int lx = x2
+
     if show_fib
-        l1 := line.new(x1, p_1, x2, p_1, color=color.new(color.gray, 45)), lb1 := label.new(x2, p_1, "1", style=label.style_none, textcolor=color.gray, size=size.small)
-        l0 := line.new(x1, p_0, x2, p_0, color=color.new(color.gray, 45)), lb0 := label.new(x2, p_0, "0", style=label.style_none, textcolor=color.gray, size=size.small)
+        l1 := line.new(x1, p_1, x2, p_1, color=color.new(color.gray, 45))
+        if not (found_valid and show_setup)
+            lb1 := label.new(lx, p_1, "1", style=label.style_label_left, color=tr_bg, textcolor=color.gray, size=size.small)
+        l0 := line.new(x1, p_0, x2, p_0, color=color.new(color.gray, 45))
+        lb0 := label.new(lx, p_0, "0", style=label.style_label_left, color=tr_bg, textcolor=color.gray, size=size.small)
         l05 := line.new(x1, p_05, x2, p_05, color=color.new(color.gray, 70), style=line.style_dotted)
-        lmin := line.new(x1, p_min, x2, p_min, color=color.new(active_ote_col, 25), width=w_ote_bounds, style=_st_bnd), lbmin := label.new(x2, p_min, str.tostring(ote_min), style=label.style_none, textcolor=color.new(active_ote_col, 15), size=size.small)
-        ltrg := line.new(x1, p_trg, x2, p_trg, color=col_ote_line, width=w_ote_line, style=_st_trg), lbtrg := label.new(x2, p_trg, str.tostring(ote_target), style=label.style_none, textcolor=col_ote_line, size=size.small)
-        lmax := line.new(x1, p_max, x2, p_max, color=color.new(active_ote_col, 25), width=w_ote_bounds, style=_st_bnd), lbmax := label.new(x2, p_max, str.tostring(ote_max), style=label.style_none, textcolor=color.new(active_ote_col, 15), size=size.small)
+        lmin := line.new(x1, p_min, x2, p_min, color=color.new(active_ote_col, 25), width=w_ote_bounds, style=_st_bnd)
+        lbmin := label.new(lx, p_min, str.tostring(ote_min), style=label.style_label_left, color=tr_bg, textcolor=color.new(active_ote_col, 15), size=size.small)
+        ltrg := line.new(x1, p_trg, x2, p_trg, color=col_ote_line, width=w_ote_line, style=_st_trg)
+        lbtrg := label.new(lx, p_trg, str.tostring(ote_target), style=label.style_label_left, color=tr_bg, textcolor=col_ote_line, size=size.small)
+        lmax := line.new(x1, p_max, x2, p_max, color=color.new(active_ote_col, 25), width=w_ote_bounds, style=_st_bnd)
+        lbmax := label.new(lx, p_max, str.tostring(ote_max), style=label.style_label_left, color=tr_bg, textcolor=color.new(active_ote_col, 15), size=size.small)
         ote_bx := box.new(selected_sw.bos_bar, ote_top, x2, ote_bot, bgcolor=color.new(active_ote_col, active_ote_tr), border_color=na)
 
     if found_valid and show_setup
         float risk = math.abs(p_1 - p_trg)
         int dir_mult = selected_sw.dir == -1 ? -1 : 1
-        string side_txt = selected_sw.dir == -1 ? "SHORT" : "LONG"
-        string poi_tag = sel_poi_type != "" ? " [" + sel_poi_type + "]" : ""
 
         l_sl := line.new(selected_sw.end_bar, p_1, x2, p_1, color=color.red, width=1, style=line.style_dashed)
-        if not na(lbtrg)
-            label.set_text(lbtrg, side_txt + " ENTRY (" + str.tostring(ote_target) + ")" + poi_tag)
+        lb_sl := label.new(lx, p_1, "SL", style=label.style_label_left, color=tr_bg, textcolor=color.red, size=size.small)
 
         if show_tp1
             float tp1_p = p_trg + dir_mult * risk * rr_tp1
             l_tp1 := line.new(selected_sw.end_bar, tp1_p, x2, tp1_p, color=color.new(#00e676, 40), width=1, style=line.style_dashed)
-            lb_tp1 := label.new(x2, tp1_p, "TP1 (1:" + str.tostring(rr_tp1) + ")", style=label.style_label_left, color=color.new(#131722, 20), textcolor=color.new(#00e676, 20), size=size.tiny)
+            lb_tp1 := label.new(lx, tp1_p, "TP1 (" + str.tostring(rr_tp1) + "R)", style=label.style_label_left, color=tr_bg, textcolor=color.new(#00e676, 20), size=size.small)
 
         if show_tp2
             float tp2_p = p_trg + dir_mult * risk * rr_tp2
             l_tp2 := line.new(selected_sw.end_bar, tp2_p, x2, tp2_p, color=color.new(#00e676, 10), width=1, style=line.style_dashed)
-            lb_tp2 := label.new(x2, tp2_p, "TP2 (1:" + str.tostring(rr_tp2) + ")", style=label.style_label_left, color=color.new(#131722, 10), textcolor=#00e676, size=size.tiny)
+            lb_tp2 := label.new(lx, tp2_p, "TP2 (" + str.tostring(rr_tp2) + "R)", style=label.style_label_left, color=tr_bg, textcolor=#00e676, size=size.small)
 
         if show_tp3
             float tp3_p = p_trg + dir_mult * risk * rr_tp3
             l_tp3 := line.new(selected_sw.end_bar, tp3_p, x2, tp3_p, color=color.new(#00bfa5, 10), width=1, style=line.style_dashed)
-            lb_tp3 := label.new(x2, tp3_p, "TP3 (1:" + str.tostring(rr_tp3) + ")", style=label.style_label_left, color=color.new(#131722, 10), textcolor=#00bfa5, size=size.tiny)
+            lb_tp3 := label.new(lx, tp3_p, "TP3 (" + str.tostring(rr_tp3) + "R)", style=label.style_label_left, color=tr_bg, textcolor=#00bfa5, size=size.small)
 
 // Компактная таблица MTF Bias (в стиле 1-го скриншота)
 bias_str(int b) => b == 1 ? "↑" : b == -1 ? "↓" : "—"
