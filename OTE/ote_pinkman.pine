@@ -11,11 +11,14 @@ req_liq_sweep = input.bool(false, "Требовать снятие ликвид�
 end_fractal_len = input.int(3, "Свечей справа для фиксации конца импульса", minval=1, maxval=5, group=grp_str)
 max_swings = input.int(5, "Глубина поиска свингов назад", minval=1, maxval=20, group=grp_str)
 max_atr_mult = input.float(15.0, "Макс. ширина диапазона (в ATR)", minval=3.0, step=1.0, group=grp_str)
+skip_tested_ote = input.bool(true, "Пропускать свинги, где цена уже зашла за зону OTE", group=grp_str)
 
 grp_ote = "3. Зона OTE и Риск-менеджмент"
 ote_min = input.float(0.618, "Начало зоны OTE", step=0.01, group=grp_ote)
 ote_target = input.float(0.705, "Точка входа OTE (0.7)", step=0.005, group=grp_ote)
 ote_max = input.float(0.786, "Конец зоны OTE", step=0.01, group=grp_ote)
+allow_ifvg_in_ote = input.bool(false, "Использовать IFVG в зоне OTE", group=grp_ote)
+min_fvg_overlap = input.float(50.0, "Мин. перекрытие FVG с зоной OTE (%)", minval=1.0, maxval=100.0, step=5.0, group=grp_ote)
 show_tp1 = input.bool(true, "Показывать TP1", inline="tp1", group=grp_ote)
 rr_tp1   = input.float(2.0, "TP1 (R)", step=0.1, minval=0.5, inline="tp1", group=grp_ote)
 show_tp2 = input.bool(true, "Показывать TP2", inline="tp2", group=grp_ote)
@@ -25,7 +28,6 @@ rr_tp3   = input.float(3.0, "TP3 (R)", step=0.1, minval=0.5, inline="tp3", group
 
 grp_vis = "4. Визуализация"
 show_fallback_fib = input.bool(false, "Показывать сетку свежего свинга, если сетап не найден", group=grp_vis)
-skip_tested_ote = input.bool(true, "Пропускать свинги, где цена уже зашла за зону OTE", group=grp_str)
 show_fractals = input.bool(true, "Показывать фракталы (HH/HL/LH/LL)", group=grp_vis)
 show_bos = input.bool(true, "Показывать линии BoS", group=grp_vis)
 show_fib = input.bool(true, "Показывать сетку Фибоначчи и OTE", group=grp_vis)
@@ -36,6 +38,13 @@ zones_lookback = input.int(150, "Глубина отображения зон (�
 show_all_fvg = input.bool(true, "Показывать все FVG", group=grp_vis)
 show_ifvg = input.bool(true, "Показывать IFVG (инверсия FVG)", group=grp_vis)
 show_ob = input.bool(true, "Показывать Order Blocks (OB)", group=grp_vis)
+
+check_fvg_overlap(float f_top, float f_bot, float z_top, float z_bot, float min_pct) =>
+    float ov_top = math.min(f_top, z_top)
+    float ov_bot = math.max(f_bot, z_bot)
+    float ov_h   = math.max(0.0, ov_top - ov_bot)
+    float fvg_h  = math.max(1e-10, f_top - f_bot)
+    (ov_h / fvg_h) * 100.0 >= min_pct
 
 get_structure_state(len) =>
     ph = ta.pivothigh(high, len, len)
@@ -89,7 +98,8 @@ detect_fvg() =>
 [htf_trend, _, _, _, _, _, _, _, _, _, _] = request.security(syminfo.tickerid, htf_tf, get_structure_state(fractal_len), lookahead=barmerge.lookahead_off)
 [htf_bull_fvg, htf_b_top, htf_b_bot, htf_bear_fvg, htf_s_top, htf_s_bot] = request.security(syminfo.tickerid, htf_tf, detect_fvg(), lookahead=barmerge.lookahead_off)
 
-int bias_15m = request.security(syminfo.tickerid, "15", get_bias_only(fractal_len), lookahead=barmerge.lookahead_off)
+bool is_le_15m = timeframe.in_seconds() <= timeframe.in_seconds("15")
+int bias_15m = is_le_15m ? request.security(syminfo.tickerid, "15", get_bias_only(fractal_len), lookahead=barmerge.lookahead_off) : 0
 int bias_1h  = request.security(syminfo.tickerid, "60", get_bias_only(fractal_len), lookahead=barmerge.lookahead_off)
 int bias_4h  = request.security(syminfo.tickerid, "240", get_bias_only(fractal_len), lookahead=barmerge.lookahead_off)
 int bias_1d  = request.security(syminfo.tickerid, "D", get_bias_only(fractal_len), lookahead=barmerge.lookahead_off)
@@ -131,13 +141,6 @@ if htf_bull_fvg
     active_htf_bull_top := htf_b_top, active_htf_bull_bot := htf_b_bot
 if htf_bear_fvg
     active_htf_bear_top := htf_s_top, active_htf_bear_bot := htf_s_bot
-
-var float last_bear_fvg_t = na, var float last_bear_fvg_b = na, var int last_bear_fvg_bar = na
-var float last_bull_fvg_t = na, var float last_bull_fvg_b = na, var int last_bull_fvg_bar = na
-if bear_fvg
-    last_bear_fvg_t := s_top, last_bear_fvg_b := s_bot, last_bear_fvg_bar := bar_index - 2
-if bull_fvg
-    last_bull_fvg_t := b_top, last_bull_fvg_b := b_bot, last_bull_fvg_bar := bar_index - 2
 
 type SwingObj
     int dir
@@ -345,7 +348,7 @@ if barstate.islast and array.size(swing_history) > 0
         if array.size(fvg_list) > 0
             for j = array.size(fvg_list) - 1 to 0
                 ZoneObj z = array.get(fvg_list, j)
-                if z.dir == sw.dir and z.start_bar >= sw.start_bar and z.bot <= _ote_t and z.top >= _ote_b
+                if z.dir == sw.dir and (allow_ifvg_in_ote or not z.is_ifvg) and z.start_bar >= sw.start_bar and check_fvg_overlap(z.top, z.bot, _ote_t, _ote_b, min_fvg_overlap)
                     has_fvg := true, ft := z.top, fb := z.bot, fx := z.start_bar
                     break
 
@@ -367,6 +370,13 @@ if barstate.islast and array.size(swing_history) > 0
             if not sw.invalidated and not _f_past and r > 0 and r <= atr_val * max_atr_mult
                 selected_sw := sw
                 htf_aligned := (sw.dir == 1 and htf_trend == 1) or (sw.dir == -1 and htf_trend == -1)
+                float _ot = math.max(_f_min, _f_max), float _ob = math.min(_f_min, _f_max)
+                if array.size(fvg_list) > 0
+                    for j = array.size(fvg_list) - 1 to 0
+                        ZoneObj z = array.get(fvg_list, j)
+                        if z.dir == sw.dir and (allow_ifvg_in_ote or not z.is_ifvg) and z.start_bar >= sw.start_bar and check_fvg_overlap(z.top, z.bot, _ot, _ob, min_fvg_overlap)
+                            ltf_fvg_ok := true
+                            break
                 break
 
 var line l0 = na, var line l1 = na, var line l05 = na, var line lmin = na, var line ltrg = na, var line lmax = na
@@ -437,7 +447,7 @@ if barstate.islast and show_bias_tbl
     table.merge_cells(tbl, 0, 0, 6, 0)
 
     table.cell(tbl, 0, 1, "ТФ Bias", text_color=color.silver, text_size=size.small)
-    table.cell(tbl, 1, 1, "15m " + bias_str(bias_15m), text_color=bias_col(bias_15m), text_size=size.small)
+    table.cell(tbl, 1, 1, is_le_15m ? "15m " + bias_str(bias_15m) : "15m N/A", text_color=is_le_15m ? bias_col(bias_15m) : color.gray, text_size=size.small)
     table.cell(tbl, 2, 1, "1H " + bias_str(bias_1h), text_color=bias_col(bias_1h), text_size=size.small)
     table.cell(tbl, 3, 1, "4H " + bias_str(bias_4h), text_color=bias_col(bias_4h), text_size=size.small)
     table.cell(tbl, 4, 1, "1D " + bias_str(bias_1d), text_color=bias_col(bias_1d), text_size=size.small)
