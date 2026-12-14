@@ -6,9 +6,11 @@ htf_tf = input.timeframe("240", "Таймфрейм контекста (по у�
 use_htf_fvg = input.bool(false, "Учитывать FVG со старшего ТФ (строгий фильтр)", group=grp_htf)
 
 grp_str = "2. Структура и Ликвидность"
-fractal_len = input.int(5, "Период фрактала (баров слева/справа)", minval=2, group=grp_str)
+fractal_type = input.string("5 свечей (2+1+2)", "Тип фрактала структуры", options=["3 свечи (1+1+1)", "5 свечей (2+1+2)", "7 свечей (3+1+3)"], group=grp_str)
+int fractal_len = fractal_type == "3 свечи (1+1+1)" ? 1 : fractal_type == "5 свечей (2+1+2)" ? 2 : 3
 req_liq_sweep = input.bool(false, "Требовать снятие ликвидности (строгий режим)", group=grp_str)
-end_fractal_len = input.int(3, "Свечей справа для фиксации конца импульса", minval=1, maxval=5, group=grp_str)
+end_type = input.string("5 свечей (2 справа)", "Фиксация конца импульса", options=["3 свечи (1 справа)", "5 свечей (2 справа)"], group=grp_str)
+int end_fractal_len = end_type == "3 свечи (1 справа)" ? 1 : 2
 max_swings = input.int(5, "Глубина поиска свингов назад", minval=1, maxval=20, group=grp_str)
 max_atr_mult = input.float(15.0, "Макс. ширина диапазона (в ATR)", minval=3.0, step=1.0, group=grp_str)
 max_swing_age = input.int(100, "Макс. возраст импульса (свечей)", minval=20, maxval=500, group=grp_str)
