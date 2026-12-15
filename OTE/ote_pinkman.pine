@@ -990,3 +990,29 @@ if barstate.islast
         table.cell(dbg_tbl, 1, 5, blk_reason, text_color=found_valid ? #00e676 : #ff5252, text_size=size.tiny)
     else
         table.clear(dbg_tbl, 0, 0, 1, 5)
+
+var box dbg_ote_bx = na
+var label dbg_ote_lbl = na
+var line dbg_l1 = na
+var line dbg_l0 = na
+var label dbg_lb1 = na
+var label dbg_lb0 = na
+if barstate.islast
+    box.delete(dbg_ote_bx)
+    label.delete(dbg_ote_lbl)
+    line.delete(dbg_l1), line.delete(dbg_l0)
+    label.delete(dbg_lb1), label.delete(dbg_lb0)
+    if show_debug_tbl and not na(eval_sw) and na(selected_sw)
+        float _dr = eval_sw.hi - eval_sw.lo
+        float _dp0 = eval_sw.dir == -1 ? eval_sw.lo : eval_sw.hi
+        float _dp1 = eval_sw.dir == -1 ? eval_sw.hi : eval_sw.lo
+        float _dmin = eval_sw.dir == -1 ? eval_sw.lo + _dr * ote_min : eval_sw.hi - _dr * ote_min
+        float _dmax = eval_sw.dir == -1 ? eval_sw.lo + _dr * ote_max : eval_sw.hi - _dr * ote_max
+        float _dt = math.max(_dmin, _dmax), float _db = math.min(_dmin, _dmax)
+        int _dx2 = bar_index + 15
+        dbg_l1 := line.new(eval_sw.start_bar, _dp1, _dx2, _dp1, color=color.new(color.aqua, 40), style=line.style_dotted, width=1)
+        dbg_lb1 := label.new(_dx2, _dp1, "DBG 1", style=label.style_label_left, color=color.new(color.black, 100), textcolor=color.aqua, size=size.tiny)
+        dbg_l0 := line.new(eval_sw.start_bar, _dp0, _dx2, _dp0, color=color.new(color.aqua, 40), style=line.style_dotted, width=1)
+        dbg_lb0 := label.new(_dx2, _dp0, "DBG 0", style=label.style_label_left, color=color.new(color.black, 100), textcolor=color.aqua, size=size.tiny)
+        dbg_ote_bx := box.new(eval_sw.start_bar, _dt, _dx2, _db, bgcolor=color.new(color.aqua, 92), border_color=color.aqua, border_style=line.style_dashed, border_width=1)
+        dbg_ote_lbl := label.new(_dx2, (_dt + _db) / 2, "DEBUG OTE (" + (eval_sw.dir == 1 ? "LONG" : "SHORT") + ")", style=label.style_label_left, color=color.new(color.black, 100), textcolor=color.aqua, size=size.tiny)
