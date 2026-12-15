@@ -300,8 +300,14 @@ type LiqObj
     bool swept
 
 var array<LiqObj> liq_list = array.new<LiqObj>()
-var array<line> eq_lines = array.new<line>()
-var array<label> eq_labels = array.new<label>()
+type EqObj
+    line ln
+    label lbl
+    float level
+    int dir
+    int end_bar
+
+var array<EqObj> eq_list = array.new<EqObj>()
 
 
 
@@ -537,7 +543,7 @@ if in_active_window
                 float cand_y = array.get(eq_ph_prices, idx)
                 int cand_x   = array.get(eq_ph_bars, idx)
                 int span_h   = p_x - cand_x
-                if not na(cand_y) and span_h >= 3 and span_h <= zones_lookback and math.abs(cand_y - ph) <= eq_tol
+                if not na(cand_y) and span_h >= 3 and span_h <= zones_lookback and ph <= cand_y and (cand_y - ph) <= eq_tol
                     bool clean_h = true
                     for b = 1 to span_h - 1
                         if math.max(open[fractal_len + b], close[fractal_len + b]) > cand_y
@@ -555,8 +561,7 @@ if in_active_window
             float mid_y = (match_y + ph) / 2
             line el = line.new(match_x, match_y, p_x, ph, color=col_eqh_line, width=w_eqhl_line, style=_st_eqhl)
             label elb = label.new(mid_eq, mid_y, "EQH", style=label.style_label_down, color=color.new(color.black, 100), textcolor=col_eqh_line, size=size.small)
-            array.unshift(eq_lines, el)
-            array.unshift(eq_labels, elb)
+            array.unshift(eq_list, EqObj.new(el, elb, match_y, 1, p_x))
         else if show_liq
             line l = line.new(p_x, ph, bar_index + 5, ph, color=col_bsl_line, width=w_liq_line, style=_st_liq)
             label lb = label.new(bar_index + 5, ph, "BSL", style=label.style_label_left, color=color.new(color.black, 100), textcolor=col_bsl_line, size=size.small)
@@ -579,7 +584,7 @@ if in_active_window
                 float cand_y = array.get(eq_pl_prices, idx)
                 int cand_x   = array.get(eq_pl_bars, idx)
                 int span_l   = p_x - cand_x
-                if not na(cand_y) and span_l >= 3 and span_l <= zones_lookback and math.abs(pl - cand_y) <= eq_tol
+                if not na(cand_y) and span_l >= 3 and span_l <= zones_lookback and pl >= cand_y and (pl - cand_y) <= eq_tol
                     bool clean_l = true
                     for b = 1 to span_l - 1
                         if math.min(open[fractal_len + b], close[fractal_len + b]) < cand_y
@@ -597,8 +602,7 @@ if in_active_window
             float mid_y = (match_y + pl) / 2
             line el = line.new(match_x, match_y, p_x, pl, color=col_eql_line, width=w_eqhl_line, style=_st_eqhl)
             label elb = label.new(mid_eq, mid_y, "EQL", style=label.style_label_down, color=color.new(color.black, 100), textcolor=col_eql_line, size=size.small)
-            array.unshift(eq_lines, el)
-            array.unshift(eq_labels, elb)
+            array.unshift(eq_list, EqObj.new(el, elb, match_y, -1, p_x))
         else if show_liq
             line l = line.new(p_x, pl, bar_index + 5, pl, color=col_ssl_line, width=w_liq_line, style=_st_liq)
             label lb = label.new(bar_index + 5, pl, "SSL", style=label.style_label_left, color=color.new(color.black, 100), textcolor=col_ssl_line, size=size.small)
@@ -610,9 +614,35 @@ if in_active_window
             array.pop(eq_pl_prices)
             array.pop(eq_pl_bars)
 
-    if array.size(eq_lines) > 15
-        line.delete(array.pop(eq_lines))
-        label.delete(array.pop(eq_labels))
+    // Вычёркиваем из пула кандидатов уровни, которые уже были пробиты ценой
+    if array.size(eq_ph_prices) > 0
+        for idx = 0 to array.size(eq_ph_prices) - 1
+            float cy = array.get(eq_ph_prices, idx)
+            if not na(cy) and high > cy
+                array.set(eq_ph_prices, idx, na)
+    if array.size(eq_pl_prices) > 0
+        for idx = 0 to array.size(eq_pl_prices) - 1
+            float cy = array.get(eq_pl_prices, idx)
+            if not na(cy) and low < cy
+                array.set(eq_pl_prices, idx, na)
+
+    // Удаляем с графика снятые линии EQH/EQL (если выключен показ Swept) или старые за пределами zones_lookback
+    if array.size(eq_list) > 15
+        EqObj old_eq = array.pop(eq_list)
+        line.delete(old_eq.ln)
+        label.delete(old_eq.lbl)
+
+    if array.size(eq_list) > 0
+        for i = array.size(eq_list) - 1 to 0
+            EqObj eq = array.get(eq_list, i)
+            int bars_after = bar_index - eq.end_bar
+            float hi_after = bars_after > 0 ? ta.highest(high, math.min(100, bars_after)) : high
+            float lo_after = bars_after > 0 ? ta.lowest(low, math.min(100, bars_after)) : low
+            bool eq_swept = bars_after > 0 and ((eq.dir == 1 and hi_after >= eq.level) or (eq.dir == -1 and lo_after <= eq.level))
+            if bar_index - eq.end_bar > zones_lookback or (eq_swept and not show_swept_liq)
+                line.delete(eq.ln)
+                label.delete(eq.lbl)
+                array.remove(eq_list, i)
 
     if array.size(liq_list) > 25
         LiqObj old_lq = array.pop(liq_list)
