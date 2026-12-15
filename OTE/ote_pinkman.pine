@@ -22,7 +22,8 @@ int fractal_len = fractal_type == "3 свечи (1+1+1)" ? 1 : fractal_type == "
 end_type        = input.string("5 свечей (2 справа)", "Фиксация конца импульса", options=["3 свечи (1 справа)", "5 свечей (2 справа)"], group=grp_str)
 int end_fractal_len = end_type == "3 свечи (1 справа)" ? 1 : 2
 strict_bos_body = input.bool(true, "BoS только направленным телом свечи", group=grp_str)
-req_liq_sweep   = input.bool(false, "Требовать снятие ликвидности (Sweep)", group=grp_str)
+req_liq_sweep   = input.bool(false, "Требовать внешний Sweep (в начале импульса)", group=grp_str)
+req_idm_sweep   = input.bool(false, "Требовать внутренний Sweep (Inducement перед OTE)", group=grp_str)
 max_swings      = input.int(5, "Глубина поиска свингов назад", minval=1, maxval=20, group=grp_str)
 max_atr_mult    = input.float(15.0, "Макс. ширина диапазона (в ATR)", minval=3.0, step=1.0, group=grp_str)
 max_swing_age   = input.int(100, "Макс. возраст импульса (свечей)", minval=20, maxval=500, group=grp_str)
@@ -307,7 +308,17 @@ if in_active_window
         conf_hi_bar := bar_index - end_fractal_len
         // Если этот максимум выше предыдущего и начался от подтверждённого минимума — это новый бычий импульс [HL -> HH]
         if not na(conf_lo) and not na(conf_lo_bar) and conf_lo_bar < conf_hi_bar and (na(prev_conf_hi) or conf_hi > prev_conf_hi)
-            bool swp = not req_liq_sweep or (not na(prev_conf_lo) and conf_lo < prev_conf_lo)
+            int look_bars = math.min(50, bar_index - conf_lo_bar + 5)
+            float min_wick = ta.lowest(low, math.max(1, look_bars))
+            bool swept_prev = not na(prev_conf_lo) and min_wick < prev_conf_lo
+            bool swept_pool = false
+            if array.size(liq_list) > 0
+                for k = 0 to array.size(liq_list) - 1
+                    LiqObj lq = array.get(liq_list, k)
+                    if lq.dir == -1 and lq.swept and lq.start_bar <= conf_lo_bar
+                        swept_pool := true
+                        break
+            bool swp = not req_liq_sweep or swept_prev or swept_pool
             array.unshift(swing_history, SwingObj.new(1, conf_hi, conf_lo, conf_lo_bar, conf_hi_bar, conf_hi_bar, swp, false))
             impulse_dir := 1, impulse_high := conf_hi, impulse_low := conf_lo, start_bar := conf_lo_bar, bos_bar := conf_hi_bar, liq_swept := swp
 
@@ -317,7 +328,17 @@ if in_active_window
         conf_lo_bar := bar_index - end_fractal_len
         // Если этот минимум ниже предыдущего и начался от подтверждённого максимума — это новый медвежий импульс [LH -> LL]
         if not na(conf_hi) and not na(conf_hi_bar) and conf_hi_bar < conf_lo_bar and (na(prev_conf_lo) or conf_lo < prev_conf_lo)
-            bool swp = not req_liq_sweep or (not na(prev_conf_hi) and conf_hi > prev_conf_hi)
+            int look_bars = math.min(50, bar_index - conf_hi_bar + 5)
+            float max_wick = ta.highest(high, math.max(1, look_bars))
+            bool swept_prev = not na(prev_conf_hi) and max_wick > prev_conf_hi
+            bool swept_pool = false
+            if array.size(liq_list) > 0
+                for k = 0 to array.size(liq_list) - 1
+                    LiqObj lq = array.get(liq_list, k)
+                    if lq.dir == 1 and lq.swept and lq.start_bar <= conf_hi_bar
+                        swept_pool := true
+                        break
+            bool swp = not req_liq_sweep or swept_prev or swept_pool
             array.unshift(swing_history, SwingObj.new(-1, conf_hi, conf_lo, conf_hi_bar, conf_lo_bar, conf_lo_bar, swp, false))
             impulse_dir := -1, impulse_high := conf_hi, impulse_low := conf_lo, start_bar := conf_hi_bar, bos_bar := conf_lo_bar, liq_swept := swp
 
@@ -615,11 +636,34 @@ if barstate.islast and array.size(swing_history) > 0
                     has_fvg := true, ft := z.top, fb := z.bot, fx := z.start_bar, sel_poi_type := z.is_ifvg ? "IFVG" : "FVG"
                     break
 
+        // Проверка внутреннего свипа (Inducement): был ли после конца импульса внутренний откат и его пробой в сторону OTE
+        bool idm_ok = not req_idm_sweep
+        int bars_since_end = bar_index - sw.end_bar
+        if req_idm_sweep and bars_since_end >= 3
+            int check_len = math.min(60, bars_since_end)
+            if sw.dir == -1
+                float idm_hi = na
+                for m = check_len - 1 to 1
+                    if high[m] > high[m + 1] and high[m] >= high[m - 1] and high[m] < _ote_t
+                        idm_hi := high[m]
+                    if not na(idm_hi) and high[m - 1] > idm_hi
+                        idm_ok := true
+                        break
+            else
+                float idm_lo = na
+                for m = check_len - 1 to 1
+                    if low[m] < low[m + 1] and low[m] <= low[m - 1] and low[m] > _ote_b
+                        idm_lo := low[m]
+                    if not na(idm_lo) and low[m - 1] < idm_lo
+                        idm_ok := true
+                        break
+
+        bool sweep_all_ok = sw.swept and idm_ok
         bool htf_ok = not use_htf_fvg or (sw.dir == -1 and not na(active_htf_bear_top) and active_htf_bear_bot <= _ote_t and active_htf_bear_top >= _ote_b) or (sw.dir == 1 and not na(active_htf_bull_top) and active_htf_bull_bot <= _ote_t and active_htf_bull_top >= _ote_b)
         bool bias_match = (sw.dir == 1 and htf_trend == 1) or (sw.dir == -1 and htf_trend == -1)
         bool trend_ok = not req_htf_bias or bias_match
 
-        if sw.swept and has_fvg and htf_ok and trend_ok
+        if sweep_all_ok and has_fvg and htf_ok and trend_ok
             selected_sw := sw, found_valid := true, ltf_fvg_ok := true, htf_aligned := true
             sel_fvg_t := ft, sel_fvg_b := fb, sel_fvg_x := fx
             break
@@ -737,8 +781,10 @@ if barstate.islast and show_bias_tbl
     table.cell(tbl, 6, 1, "OTE " + str.tostring(ote_target), text_color=color.yellow, text_size=size.small)
 
     bool has_sw = not na(selected_sw)
-    string sweep_txt = not req_liq_sweep ? "Sweep —" : ((has_sw and selected_sw.swept) ? "Sweep ✔" : "Sweep ✖")
-    color sweep_col  = not req_liq_sweep ? color.gray : ((has_sw and selected_sw.swept) ? #00e676 : #ff5252)
+    bool any_sweep_req = req_liq_sweep or req_idm_sweep
+    bool sw_swept_ok = has_sw and selected_sw.swept
+    string sweep_txt = not has_sw or not any_sweep_req ? "Sweep —" : (sw_swept_ok ? "Sweep ✔" : "Sweep ✖")
+    color sweep_col  = not has_sw or not any_sweep_req ? color.gray : (sw_swept_ok ? #00e676 : #ff5252)
 
     bool htf_fvg_hit = false
     if has_sw
@@ -748,15 +794,19 @@ if barstate.islast and show_bias_tbl
         float _ot = math.max(_p1, _p2), float _ob = math.min(_p1, _p2)
         htf_fvg_hit := (selected_sw.dir == -1 and not na(active_htf_bear_top) and active_htf_bear_bot <= _ot and active_htf_bear_top >= _ob) or (selected_sw.dir == 1 and not na(active_htf_bull_top) and active_htf_bull_bot <= _ot and active_htf_bull_top >= _ob)
 
-    string hfvg_txt = not use_htf_fvg ? "HTF FVG —" : (htf_fvg_hit ? "HTF FVG ✔" : "HTF FVG ✖")
-    color hfvg_col  = not use_htf_fvg ? color.gray : (htf_fvg_hit ? #00e676 : #ff5252)
+    string hfvg_txt = not has_sw or not use_htf_fvg ? "HTF FVG —" : (htf_fvg_hit ? "HTF FVG ✔" : "HTF FVG ✖")
+    color hfvg_col  = not has_sw or not use_htf_fvg ? color.gray : (htf_fvg_hit ? #00e676 : #ff5252)
+
+    string htf_b_txt = not has_sw or not req_htf_bias ? "HTF —" : (htf_aligned ? "HTF ✔" : "HTF ✖")
+    color htf_b_col  = not has_sw or not req_htf_bias ? color.gray : (htf_aligned ? #00e676 : #ff5252)
+
+    string fvg_txt = not has_sw ? "FVG —" : (ltf_fvg_ok ? "FVG ✔" : "FVG ✖")
+    color fvg_col  = not has_sw ? color.gray : (ltf_fvg_ok ? #00e676 : #ff5252)
 
     table.cell(tbl, 0, 2, "Факторы", text_color=color.silver, text_size=size.small)
-    string htf_b_txt = not req_htf_bias ? "HTF —" : (htf_aligned ? "HTF ✔" : "HTF ✖")
-    color htf_b_col  = not req_htf_bias ? color.gray : (htf_aligned ? #00e676 : #ff5252)
     table.cell(tbl, 1, 2, htf_b_txt, text_color=htf_b_col, text_size=size.small)
     table.cell(tbl, 2, 2, "BOS " + (has_sw ? "✔" : "✖"), text_color=has_sw ? #00e676 : #ff5252, text_size=size.small)
     table.cell(tbl, 3, 2, sweep_txt, text_color=sweep_col, text_size=size.small)
-    table.cell(tbl, 4, 2, "FVG " + (ltf_fvg_ok ? "✔" : "✖"), text_color=ltf_fvg_ok ? #00e676 : #ff5252, text_size=size.small)
+    table.cell(tbl, 4, 2, fvg_txt, text_color=fvg_col, text_size=size.small)
     table.cell(tbl, 5, 2, hfvg_txt, text_color=hfvg_col, text_size=size.small)
     table.cell(tbl, 6, 2, found_valid ? "VALID ✔" : "WAIT ✖", text_color=found_valid ? #00e676 : #ff5252, text_size=size.small)
