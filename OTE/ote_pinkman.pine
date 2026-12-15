@@ -29,6 +29,7 @@ max_atr_mult    = input.float(15.0, "Макс. ширина диапазона (
 max_swing_age   = input.int(100, "Макс. возраст импульса (свечей)", minval=20, maxval=500, group=grp_str)
 skip_tested_ote = input.bool(true, "Пропускать свинги, где цена уже зашла за OTE", group=grp_str)
 mitigation_pct  = input.float(50.0, "Перекрытие зоны телом свечи для отключения (%)", minval=1.0, maxval=100.0, step=5.0, group=grp_str)
+eq_atr_tol      = input.float(0.40, "Допуск равенства EQH / EQL (в ATR)", minval=0.05, maxval=1.5, step=0.05, group=grp_str)
 
 grp_ote = "3. Зона OTE и Риск-менеджмент"
 ote_min           = input.float(0.618, "Начало зоны OTE", step=0.01, group=grp_ote)
@@ -299,6 +300,10 @@ type LiqObj
     bool swept
 
 var array<LiqObj> liq_list = array.new<LiqObj>()
+var array<line> eq_lines = array.new<line>()
+var array<label> eq_labels = array.new<label>()
+
+
 
 bool in_active_window = (last_bar_index - bar_index) <= math.max(350, zones_lookback + 50)
 if in_active_window
@@ -511,40 +516,103 @@ if in_active_window
             else if not na(hz.bx)
                 box.set_right(hz.bx, bar_index + 10)
 
-    // Поиск и отрисовка BSL, SSL, EQH, EQL
-    var int prev_lq_ph_bar = na
-    var int prev_lq_pl_bar = na
-    float eq_tol = atr_val * 0.2
+    // Поиск и отрисовка BSL, SSL и наклонных соединительных линий EQH, EQL по пулу неснятых экстремумов
+    var array<float> eq_ph_prices = array.new<float>()
+    var array<int>   eq_ph_bars   = array.new<int>()
+    var array<float> eq_pl_prices = array.new<float>()
+    var array<int>   eq_pl_bars   = array.new<int>()
+
+    float eq_tol = atr_val * eq_atr_tol
     _st_liq  = get_line_style(st_liq_line)
     _st_eqhl = get_line_style(st_eqhl_line)
 
     if not na(ph)
         int p_x = bar_index - fractal_len
-        bool is_eqh = not na(prev_ph) and not na(prev_lq_ph_bar) and math.abs(ph - prev_ph) <= eq_tol
-        if is_eqh and show_eq_hl
-            float lvl = math.max(ph, prev_ph)
-            line l = line.new(prev_lq_ph_bar, lvl, bar_index + 5, lvl, color=col_eqh_line, width=w_eqhl_line, style=_st_eqhl)
-            label lb = label.new(bar_index + 5, lvl, "EQH", style=label.style_label_left, color=color.new(color.black, 100), textcolor=col_eqh_line, size=size.small)
-            array.unshift(liq_list, LiqObj.new(l, lb, lvl, 1, p_x, prev_lq_ph_bar, true, false))
+        bool found_eqh = false
+        int match_x = na
+        float match_y = na
+
+        if array.size(eq_ph_prices) > 0
+            for idx = 0 to array.size(eq_ph_prices) - 1
+                float cand_y = array.get(eq_ph_prices, idx)
+                int cand_x   = array.get(eq_ph_bars, idx)
+                int span_h   = p_x - cand_x
+                if not na(cand_y) and span_h >= 3 and span_h <= zones_lookback and math.abs(cand_y - ph) <= eq_tol
+                    bool clean_h = true
+                    for b = 1 to span_h - 1
+                        if math.max(open[fractal_len + b], close[fractal_len + b]) > cand_y
+                            clean_h := false
+                            break
+                    if clean_h
+                        found_eqh := true
+                        match_x := cand_x
+                        match_y := cand_y
+                        array.set(eq_ph_prices, idx, na)
+                        break
+
+        if found_eqh and show_eq_hl
+            int mid_eq = math.round((match_x + p_x) / 2)
+            float mid_y = (match_y + ph) / 2
+            line el = line.new(match_x, match_y, p_x, ph, color=col_eqh_line, width=w_eqhl_line, style=_st_eqhl)
+            label elb = label.new(mid_eq, mid_y, "EQH", style=label.style_label_down, color=color.new(color.black, 100), textcolor=col_eqh_line, size=size.small)
+            array.unshift(eq_lines, el)
+            array.unshift(eq_labels, elb)
         else if show_liq
             line l = line.new(p_x, ph, bar_index + 5, ph, color=col_bsl_line, width=w_liq_line, style=_st_liq)
             label lb = label.new(bar_index + 5, ph, "BSL", style=label.style_label_left, color=color.new(color.black, 100), textcolor=col_bsl_line, size=size.small)
             array.unshift(liq_list, LiqObj.new(l, lb, ph, 1, p_x, p_x, false, false))
-        prev_lq_ph_bar := p_x
+
+        array.unshift(eq_ph_prices, ph)
+        array.unshift(eq_ph_bars, p_x)
+        if array.size(eq_ph_prices) > 6
+            array.pop(eq_ph_prices)
+            array.pop(eq_ph_bars)
 
     if not na(pl)
         int p_x = bar_index - fractal_len
-        bool is_eql = not na(prev_pl) and not na(prev_lq_pl_bar) and math.abs(pl - prev_pl) <= eq_tol
-        if is_eql and show_eq_hl
-            float lvl = math.min(pl, prev_pl)
-            line l = line.new(prev_lq_pl_bar, lvl, bar_index + 5, lvl, color=col_eql_line, width=w_eqhl_line, style=_st_eqhl)
-            label lb = label.new(bar_index + 5, lvl, "EQL", style=label.style_label_left, color=color.new(color.black, 100), textcolor=col_eql_line, size=size.small)
-            array.unshift(liq_list, LiqObj.new(l, lb, lvl, -1, p_x, prev_lq_pl_bar, true, false))
+        bool found_eql = false
+        int match_x = na
+        float match_y = na
+
+        if array.size(eq_pl_prices) > 0
+            for idx = 0 to array.size(eq_pl_prices) - 1
+                float cand_y = array.get(eq_pl_prices, idx)
+                int cand_x   = array.get(eq_pl_bars, idx)
+                int span_l   = p_x - cand_x
+                if not na(cand_y) and span_l >= 3 and span_l <= zones_lookback and math.abs(pl - cand_y) <= eq_tol
+                    bool clean_l = true
+                    for b = 1 to span_l - 1
+                        if math.min(open[fractal_len + b], close[fractal_len + b]) < cand_y
+                            clean_l := false
+                            break
+                    if clean_l
+                        found_eql := true
+                        match_x := cand_x
+                        match_y := cand_y
+                        array.set(eq_pl_prices, idx, na)
+                        break
+
+        if found_eql and show_eq_hl
+            int mid_eq = math.round((match_x + p_x) / 2)
+            float mid_y = (match_y + pl) / 2
+            line el = line.new(match_x, match_y, p_x, pl, color=col_eql_line, width=w_eqhl_line, style=_st_eqhl)
+            label elb = label.new(mid_eq, mid_y, "EQL", style=label.style_label_down, color=color.new(color.black, 100), textcolor=col_eql_line, size=size.small)
+            array.unshift(eq_lines, el)
+            array.unshift(eq_labels, elb)
         else if show_liq
             line l = line.new(p_x, pl, bar_index + 5, pl, color=col_ssl_line, width=w_liq_line, style=_st_liq)
             label lb = label.new(bar_index + 5, pl, "SSL", style=label.style_label_left, color=color.new(color.black, 100), textcolor=col_ssl_line, size=size.small)
             array.unshift(liq_list, LiqObj.new(l, lb, pl, -1, p_x, p_x, false, false))
-        prev_lq_pl_bar := p_x
+
+        array.unshift(eq_pl_prices, pl)
+        array.unshift(eq_pl_bars, p_x)
+        if array.size(eq_pl_prices) > 6
+            array.pop(eq_pl_prices)
+            array.pop(eq_pl_bars)
+
+    if array.size(eq_lines) > 15
+        line.delete(array.pop(eq_lines))
+        label.delete(array.pop(eq_labels))
 
     if array.size(liq_list) > 25
         LiqObj old_lq = array.pop(liq_list)
@@ -554,8 +622,8 @@ if in_active_window
     if array.size(liq_list) > 0
         for i = array.size(liq_list) - 1 to 0
             LiqObj lq = array.get(liq_list, i)
-            // Если уровень пробит сломом структуры (BoS), удаляем дублирующую линию ликвидности
-            bool is_bos_lvl = (bull_bos and not na(last_ph_bar) and (lq.start_bar == last_ph_bar or lq.line_x1 == last_ph_bar)) or (bear_bos and not na(last_pl_bar) and (lq.start_bar == last_pl_bar or lq.line_x1 == last_pl_bar))
+            // Если уровень пробит сломом структуры (BoS) или цена уже ушла за него, удаляем дублирующую линию
+            bool is_bos_lvl = (bull_bos and lq.dir == 1 and close > lq.price) or (bear_bos and lq.dir == -1 and close < lq.price)
             if is_bos_lvl
                 line.delete(lq.ln)
                 label.delete(lq.lbl)
@@ -588,7 +656,7 @@ if in_active_window
                     array.remove(liq_list, i)
             else
                 line.set_x2(lq.ln, bar_index + 5)
-                label.set_x(lq.lbl, bar_index + 5)
+                label.set_x(lq.lbl, lq.is_eq ? math.round((lq.line_x1 + bar_index + 5) / 2) : bar_index + 5)
 
 // Продление и очистка Order Blocks
     if array.size(ob_list) > 0
