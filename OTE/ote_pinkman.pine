@@ -9,7 +9,7 @@ use_htf_fvg  = input.bool(false, "Учитывать FVG со старшего �
 bias_fr_type = input.string("11 свечей (5+1+5)", "Фрактал для тренда (Bias)", options=["Как у структуры", "5 свечей (2+1+2)", "7 свечей (3+1+3)", "11 свечей (5+1+5)"], group=grp_htf)
 
 fmt_tf_label(string tf) =>
-    tf == "5" ? "5m" : tf == "15" ? "15m" : tf == "30" ? "30m" : tf == "60" ? "1H" : tf == "240" ? "4H" : tf == "D" ? "1D" : tf == "W" ? "1W" : tf == "M" ? "1M" : tf
+    tf == "5" ? "5m" : tf == "15" ? "15m" : tf == "30" ? "30m" : tf == "60" ? "1H" : tf == "240" ? "4H" : tf == "D" ? "1D" : tf == "W" ? "W" : tf == "M" ? "1M" : tf
 
 get_auto_htf() =>
     string tf = timeframe.period
@@ -734,7 +734,11 @@ if in_active_window
 SwingObj selected_sw = na
 bool found_valid = false
 float sel_fvg_t = na, float sel_fvg_b = na, int sel_fvg_x = na, string sel_poi_type = ""
-bool ltf_fvg_ok = false, bool htf_aligned = false
+bool ltf_fvg_ok = false
+bool has_any_bos     = array.size(swing_history) > 0
+bool raw_htf_aligned = (ltf_trend != 0 and ltf_trend == htf_trend)
+bool raw_sweep_ok    = false
+bool raw_htf_fvg_ok  = false, bool htf_aligned = false
 
 if barstate.islast and array.size(swing_history) > 0
     int limit = math.min(array.size(swing_history) - 1, max_swings - 1)
@@ -788,8 +792,16 @@ if barstate.islast and array.size(swing_history) > 0
         bool bias_match = (sw.dir == 1 and htf_trend == 1) or (sw.dir == -1 and htf_trend == -1)
         bool trend_ok = not req_htf_bias or bias_match
 
+        if i == 0
+            raw_htf_aligned := bias_match
+            raw_sweep_ok    := sweep_all_ok
+            ltf_fvg_ok      := has_fvg
+            raw_htf_fvg_ok  := (sw.dir == -1 and not na(active_htf_bear_top) and active_htf_bear_bot <= _ote_t and active_htf_bear_top >= _ote_b) or (sw.dir == 1 and not na(active_htf_bull_top) and active_htf_bull_bot <= _ote_t and active_htf_bull_top >= _ote_b)
+
         if sweep_all_ok and has_fvg and htf_ok and trend_ok
             selected_sw := sw, found_valid := true, ltf_fvg_ok := true, htf_aligned := true
+            raw_htf_aligned := bias_match, raw_sweep_ok := true
+            raw_htf_fvg_ok  := (sw.dir == -1 and not na(active_htf_bear_top) and active_htf_bear_bot <= _ote_t and active_htf_bear_top >= _ote_b) or (sw.dir == 1 and not na(active_htf_bull_top) and active_htf_bull_bot <= _ote_t and active_htf_bull_top >= _ote_b)
             sel_fvg_t := ft, sel_fvg_b := fb, sel_fvg_x := fx
             break
 
@@ -902,35 +914,29 @@ if barstate.islast and show_bias_tbl
     table.cell(tbl, 2, 1, "1H " + bias_str(bias_1h), text_color=bias_col(bias_1h), text_size=size.small)
     table.cell(tbl, 3, 1, "4H " + bias_str(bias_4h), text_color=bias_col(bias_4h), text_size=size.small)
     table.cell(tbl, 4, 1, "1D " + bias_str(bias_1d), text_color=bias_col(bias_1d), text_size=size.small)
-    table.cell(tbl, 5, 1, "1W " + bias_str(bias_1w), text_color=bias_col(bias_1w), text_size=size.small)
+    table.cell(tbl, 5, 1, "W " + bias_str(bias_1w), text_color=bias_col(bias_1w), text_size=size.small)
     table.cell(tbl, 6, 1, "OTE " + str.tostring(ote_target), text_color=color.yellow, text_size=size.small)
 
-    bool has_sw = not na(selected_sw)
     bool any_sweep_req = req_liq_sweep or req_idm_sweep
-    bool sw_swept_ok = has_sw and selected_sw.swept
-    string sweep_txt = not has_sw or not any_sweep_req ? "Sweep —" : (sw_swept_ok ? "Sweep ✔" : "Sweep ✖")
-    color sweep_col  = not has_sw or not any_sweep_req ? color.gray : (sw_swept_ok ? #00e676 : #ff5252)
 
-    bool htf_fvg_hit = false
-    if has_sw
-        float _r = selected_sw.hi - selected_sw.lo
-        float _p1 = selected_sw.dir == -1 ? selected_sw.lo + _r * ote_min : selected_sw.hi - _r * ote_min
-        float _p2 = selected_sw.dir == -1 ? selected_sw.lo + _r * ote_max : selected_sw.hi - _r * ote_max
-        float _ot = math.max(_p1, _p2), float _ob = math.min(_p1, _p2)
-        htf_fvg_hit := (selected_sw.dir == -1 and not na(active_htf_bear_top) and active_htf_bear_bot <= _ot and active_htf_bear_top >= _ob) or (selected_sw.dir == 1 and not na(active_htf_bull_top) and active_htf_bull_bot <= _ot and active_htf_bull_top >= _ob)
+    string htf_b_txt = not req_htf_bias ? "HTF —" : (raw_htf_aligned ? "HTF ✔" : "HTF ✖")
+    color htf_b_col  = not req_htf_bias ? color.gray : (raw_htf_aligned ? #00e676 : #ff5252)
 
-    string hfvg_txt = not has_sw or not use_htf_fvg ? "HTF FVG —" : (htf_fvg_hit ? "HTF FVG ✔" : "HTF FVG ✖")
-    color hfvg_col  = not has_sw or not use_htf_fvg ? color.gray : (htf_fvg_hit ? #00e676 : #ff5252)
+    string bos_txt   = has_any_bos ? "BOS ✔" : "BOS ✖"
+    color bos_col    = has_any_bos ? #00e676 : #ff5252
 
-    string htf_b_txt = not has_sw or not req_htf_bias ? "HTF —" : (htf_aligned ? "HTF ✔" : "HTF ✖")
-    color htf_b_col  = not has_sw or not req_htf_bias ? color.gray : (htf_aligned ? #00e676 : #ff5252)
+    string sweep_txt = not any_sweep_req ? "Sweep —" : (raw_sweep_ok ? "Sweep ✔" : "Sweep ✖")
+    color sweep_col  = not any_sweep_req ? color.gray : (raw_sweep_ok ? #00e676 : #ff5252)
 
-    string fvg_txt = not has_sw ? "FVG —" : (ltf_fvg_ok ? "FVG ✔" : "FVG ✖")
-    color fvg_col  = not has_sw ? color.gray : (ltf_fvg_ok ? #00e676 : #ff5252)
+    string fvg_txt   = ltf_fvg_ok ? "FVG ✔" : "FVG ✖"
+    color fvg_col    = ltf_fvg_ok ? #00e676 : #ff5252
+
+    string hfvg_txt  = not use_htf_fvg ? "HTF FVG —" : (raw_htf_fvg_ok ? "HTF FVG ✔" : "HTF FVG ✖")
+    color hfvg_col   = not use_htf_fvg ? color.gray : (raw_htf_fvg_ok ? #00e676 : #ff5252)
 
     table.cell(tbl, 0, 2, "Факторы", text_color=color.silver, text_size=size.small)
     table.cell(tbl, 1, 2, htf_b_txt, text_color=htf_b_col, text_size=size.small)
-    table.cell(tbl, 2, 2, "BOS " + (has_sw ? "✔" : "✖"), text_color=has_sw ? #00e676 : #ff5252, text_size=size.small)
+    table.cell(tbl, 2, 2, bos_txt, text_color=bos_col, text_size=size.small)
     table.cell(tbl, 3, 2, sweep_txt, text_color=sweep_col, text_size=size.small)
     table.cell(tbl, 4, 2, fvg_txt, text_color=fvg_col, text_size=size.small)
     table.cell(tbl, 5, 2, hfvg_txt, text_color=hfvg_col, text_size=size.small)
