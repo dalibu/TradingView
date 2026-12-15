@@ -6,6 +6,7 @@ auto_htf    = input.bool(true, "Авто-HTF (1m→5m, 3m→15m, 5m→1H, 15m→
 manual_htf  = input.timeframe("240", "Ручной HTF (если авто-выбор выключен)", group=grp_htf)
 req_htf_bias = input.bool(true, "Учитывать совпадение направления (HTF Bias)", group=grp_htf)
 use_htf_fvg  = input.bool(false, "Учитывать FVG со старшего ТФ (в зоне OTE)", group=grp_htf)
+bias_fr_type = input.string("11 свечей (5+1+5)", "Фрактал для тренда (Bias)", options=["Как у структуры", "5 свечей (2+1+2)", "7 свечей (3+1+3)", "11 свечей (5+1+5)"], group=grp_htf)
 
 fmt_tf_label(string tf) =>
     tf == "5" ? "5m" : tf == "15" ? "15m" : tf == "30" ? "30m" : tf == "60" ? "1H" : tf == "240" ? "4H" : tf == "D" ? "1D" : tf == "W" ? "1W" : tf == "M" ? "1M" : tf
@@ -19,6 +20,7 @@ string htf_tf = auto_htf ? get_auto_htf() : manual_htf
 grp_str = "2. Структура и Ликвидность"
 fractal_type    = input.string("5 свечей (2+1+2)", "Тип фрактала структуры", options=["3 свечи (1+1+1)", "5 свечей (2+1+2)", "7 свечей (3+1+3)", "11 свечей (5+1+5)"], group=grp_str)
 int fractal_len = fractal_type == "3 свечи (1+1+1)" ? 1 : fractal_type == "5 свечей (2+1+2)" ? 2 : fractal_type == "7 свечей (3+1+3)" ? 3 : 5
+int bias_len = bias_fr_type == "Как у структуры" ? fractal_len : bias_fr_type == "5 свечей (2+1+2)" ? 2 : bias_fr_type == "7 свечей (3+1+3)" ? 3 : 5
 end_type        = input.string("5 свечей (2 справа)", "Фиксация конца импульса", options=["3 свечи (1 справа)", "5 свечей (2 справа)"], group=grp_str)
 int end_fractal_len = end_type == "3 свечи (1 справа)" ? 1 : 2
 strict_bos_body = input.bool(true, "BoS только направленным телом свечи", group=grp_str)
@@ -170,16 +172,41 @@ get_structure_state(len) =>
 get_bias_only(len) =>
     ph = ta.pivothigh(high, len, len)
     pl = ta.pivotlow(low, len, len)
-    var float l_ph = na, var float l_pl = na
+    var float struct_hi = na
+    var float struct_lo = na
+    var float lowest_since_hi = na
+    var float highest_since_lo = na
     var int tr = 0
+
     if not na(ph)
-        l_ph := ph
+        if na(struct_hi) or tr == -1
+            struct_hi := ph
+            lowest_since_hi := low
     if not na(pl)
-        l_pl := pl
-    if not na(l_ph) and close > l_ph
+        if na(struct_lo) or tr == 1
+            struct_lo := pl
+            highest_since_lo := high
+
+    if not na(lowest_since_hi)
+        lowest_since_hi := math.min(lowest_since_hi, low)
+    if not na(highest_since_lo)
+        highest_since_lo := math.max(highest_since_lo, high)
+
+    // Пробой структурного максимума вверх -> бычий тренд, защищённый минимум подтягивается под дно отката
+    if not na(struct_hi) and close > struct_hi
         tr := 1
-    else if not na(l_pl) and close < l_pl
+        if not na(lowest_since_hi)
+            struct_lo := lowest_since_hi
+        struct_hi := high
+        lowest_since_hi := low
+    // Пробой защищённого минимума вниз -> слом тренда на медвежий
+    else if not na(struct_lo) and close < struct_lo
         tr := -1
+        if not na(highest_since_lo)
+            struct_hi := highest_since_lo
+        struct_lo := low
+        highest_since_lo := high
+
     tr
 
 detect_fvg() =>
@@ -196,15 +223,15 @@ get_htf_data(len) =>
     [bf, bt, bb, sf, st, sb] = detect_fvg()
     [tr, bf, bt, bb, sf, st, sb]
 
-[htf_trend, htf_bull_fvg, htf_b_top, htf_b_bot, htf_bear_fvg, htf_s_top, htf_s_bot] = request.security(syminfo.tickerid, htf_tf, get_htf_data(fractal_len), lookahead=barmerge.lookahead_off)
+[htf_trend, htf_bull_fvg, htf_b_top, htf_b_bot, htf_bear_fvg, htf_s_top, htf_s_bot] = request.security(syminfo.tickerid, htf_tf, get_htf_data(bias_len), lookahead=barmerge.lookahead_off)
 
 bool has_15m_data = timeframe.in_seconds() <= timeframe.in_seconds("15")
-int bias_15m = has_15m_data ? request.security(syminfo.tickerid, "15", get_bias_only(fractal_len), lookahead=barmerge.lookahead_off) : 0
+int bias_15m = has_15m_data ? request.security(syminfo.tickerid, "15", get_bias_only(bias_len), lookahead=barmerge.lookahead_off) : 0
 
-int bias_1h = request.security(syminfo.tickerid, "60", get_bias_only(fractal_len), lookahead=barmerge.lookahead_off)
-int bias_4h = request.security(syminfo.tickerid, "240", get_bias_only(fractal_len), lookahead=barmerge.lookahead_off)
-int bias_1d = request.security(syminfo.tickerid, "D", get_bias_only(fractal_len), lookahead=barmerge.lookahead_off)
-int bias_1w = request.security(syminfo.tickerid, "W", get_bias_only(fractal_len), lookahead=barmerge.lookahead_off)
+int bias_1h = request.security(syminfo.tickerid, "60", get_bias_only(bias_len), lookahead=barmerge.lookahead_off)
+int bias_4h = request.security(syminfo.tickerid, "240", get_bias_only(bias_len), lookahead=barmerge.lookahead_off)
+int bias_1d = request.security(syminfo.tickerid, "D", get_bias_only(bias_len), lookahead=barmerge.lookahead_off)
+int bias_1w = request.security(syminfo.tickerid, "W", get_bias_only(bias_len), lookahead=barmerge.lookahead_off)
 
 [ltf_trend, ph, pl, last_ph, last_pl, prev_ph, prev_pl, last_ph_bar, last_pl_bar, bull_bos, bear_bos] = get_structure_state(fractal_len)
 [bull_fvg, b_top, b_bot, bear_fvg, s_top, s_bot] = detect_fvg()
