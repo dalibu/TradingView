@@ -40,7 +40,8 @@ show_fib = input.bool(true, "Показывать сетку Фибоначчи 
 show_setup = input.bool(true, "Показывать лимитный ордер (Entry/SL/TP)", group=grp_vis)
 show_bias_tbl = input.bool(true, "Показывать таблицу Bias MTF", group=grp_vis)
 zones_lookback = input.int(150, "Глубина отображения зон (свечей)", minval=20, maxval=1000, group=grp_vis)
-show_all_fvg = input.bool(true, "Показывать FVG", group=grp_vis)
+show_all_fvg = input.bool(true, "Показывать FVG", inline="fvg_vis", group=grp_vis)
+show_mitigated_fvg = input.bool(false, "Показывать перекрытые (Mitigated)", inline="fvg_vis", group=grp_vis)
 show_ifvg = input.bool(true, "Показывать IFVG (инверсия FVG)", group=grp_vis)
 show_ob = input.bool(true, "Показывать Order Blocks (OB)", group=grp_vis)
 
@@ -245,6 +246,7 @@ type ZoneObj
     int dir
     int start_bar
     bool is_ifvg
+    bool is_mitigated
 
 var array<ZoneObj> fvg_list = array.new<ZoneObj>()
 var array<ZoneObj> ob_list  = array.new<ZoneObj>()
@@ -259,7 +261,7 @@ if bull_fvg or bear_fvg
     color c_brd = d == 1 ? color.new(#2962ff, 65) : color.new(#ff5252, 65)
     box new_bx = show_all_fvg ? box.new(bar_index - 2, t, bar_index, b, bgcolor=c_bg, border_color=c_brd, border_width=1) : na
     line new_ln = show_all_fvg ? line.new(bar_index - 2, m, bar_index, m, color=c_brd, style=line.style_dotted, width=1) : na
-    array.push(fvg_list, ZoneObj.new(new_bx, new_ln, t, b, d, bar_index - 2, false))
+    array.push(fvg_list, ZoneObj.new(new_bx, new_ln, t, b, d, bar_index - 2, false, false))
 
 // Обновление, инверсия в IFVG и очистка FVG по глубине свечей
 if array.size(fvg_list) > 0
@@ -273,13 +275,23 @@ if array.size(fvg_list) > 0
             array.remove(fvg_list, i)
             continue
 
+        // Если FVG уже был перекрыт ранее, не продлеваем его дальше вправо и ждём только истечения zones_lookback
+        if z.is_mitigated
+            if not show_mitigated_fvg
+                if not na(z.bx)
+                    box.delete(z.bx)
+                if not na(z.mid)
+                    line.delete(z.mid)
+                array.remove(fvg_list, i)
+            continue
+
         float z_h = math.max(1e-10, z.top - z.bot)
         float body_hi = math.max(open, close)
         float body_lo = math.min(open, close)
 
         // Сначала проверяем полный пробой классического FVG закрытием тела -> инверсия в IFVG
-        bool inv_to_bear = not z.is_ifvg and z.dir == 1 and close < z.bot and bar_index > z.start_bar + 2
-        bool inv_to_bull = not z.is_ifvg and z.dir == -1 and close > z.top and bar_index > z.start_bar + 2
+        bool inv_to_bear = show_ifvg and not z.is_ifvg and z.dir == 1 and close < z.bot and bar_index > z.start_bar + 2
+        bool inv_to_bull = show_ifvg and not z.is_ifvg and z.dir == -1 and close > z.top and bar_index > z.start_bar + 2
         if inv_to_bear or inv_to_bull
             z.is_ifvg := true
             z.dir := inv_to_bull ? 1 : -1
@@ -300,15 +312,28 @@ if array.size(fvg_list) > 0
                     line.delete(z.mid)
                     z.mid := na
         else if bar_index > z.start_bar + 2
-            // Проверяем перекрытие зоны телом свечи на заданный % (Mitigation) для FVG и IFVG
+            // Проверяем перекрытие зоны телом свечи на заданный % (Mitigation)
             float pen_pct = z.dir == 1 ? ((z.top - body_lo) / z_h) * 100.0 : ((body_hi - z.bot) / z_h) * 100.0
             if pen_pct >= mitigation_pct
-                if not na(z.bx)
-                    box.delete(z.bx)
-                if not na(z.mid)
-                    line.delete(z.mid)
-                array.remove(fvg_list, i)
-                continue
+                if not z.is_ifvg and show_mitigated_fvg and show_all_fvg
+                    z.is_mitigated := true
+                    color c_mit = z.dir == 1 ? #2962ff : #ff5252
+                    if not na(z.bx)
+                        box.set_right(z.bx, bar_index)
+                        box.set_bgcolor(z.bx, color.new(c_mit, 95))
+                        box.set_border_color(z.bx, color.new(c_mit, 80))
+                        box.set_border_style(z.bx, line.style_dotted)
+                    if not na(z.mid)
+                        line.set_x2(z.mid, bar_index)
+                        line.set_color(z.mid, color.new(c_mit, 82))
+                    continue
+                else
+                    if not na(z.bx)
+                        box.delete(z.bx)
+                    if not na(z.mid)
+                        line.delete(z.mid)
+                    array.remove(fvg_list, i)
+                    continue
 
         if not na(z.bx)
             box.set_right(z.bx, bar_index + 3)
@@ -333,7 +358,7 @@ if show_ob and (bull_bos or bear_bos)
         color c_ob_brd = ob_dir == 1 ? color.new(#00bfa5, 65) : color.new(#ffa726, 65)
         box b_ob = box.new(ob_x, ob_t, bar_index, ob_b, bgcolor=c_ob_bg, border_color=c_ob_brd, border_width=1)
         line l_ob = line.new(ob_x, ob_m, bar_index, ob_m, color=c_ob_brd, style=line.style_dotted, width=1)
-        array.push(ob_list, ZoneObj.new(b_ob, l_ob, ob_t, ob_b, ob_dir, ob_x, false))
+        array.push(ob_list, ZoneObj.new(b_ob, l_ob, ob_t, ob_b, ob_dir, ob_x, false, false))
 
 // Продление и очистка Order Blocks
 if array.size(ob_list) > 0
@@ -376,7 +401,7 @@ if barstate.islast and array.size(swing_history) > 0
         if array.size(fvg_list) > 0
             for j = array.size(fvg_list) - 1 to 0
                 ZoneObj z = array.get(fvg_list, j)
-                if z.dir == sw.dir and (allow_ifvg_in_ote or not z.is_ifvg) and z.start_bar >= sw.start_bar and check_fvg_overlap(z.top, z.bot, _ote_t, _ote_b, min_fvg_overlap)
+                if not z.is_mitigated and z.dir == sw.dir and (allow_ifvg_in_ote or not z.is_ifvg) and z.start_bar >= sw.start_bar and check_fvg_overlap(z.top, z.bot, _ote_t, _ote_b, min_fvg_overlap)
                     has_fvg := true, ft := z.top, fb := z.bot, fx := z.start_bar, sel_poi_type := z.is_ifvg ? "IFVG" : "FVG"
                     break
 
@@ -402,7 +427,7 @@ if barstate.islast and array.size(swing_history) > 0
                 if array.size(fvg_list) > 0
                     for j = array.size(fvg_list) - 1 to 0
                         ZoneObj z = array.get(fvg_list, j)
-                        if z.dir == sw.dir and (allow_ifvg_in_ote or not z.is_ifvg) and z.start_bar >= sw.start_bar and check_fvg_overlap(z.top, z.bot, _ot, _ob, min_fvg_overlap)
+                        if not z.is_mitigated and z.dir == sw.dir and (allow_ifvg_in_ote or not z.is_ifvg) and z.start_bar >= sw.start_bar and check_fvg_overlap(z.top, z.bot, _ot, _ob, min_fvg_overlap)
                             ltf_fvg_ok := true
                             break
                 break
