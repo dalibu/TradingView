@@ -48,7 +48,8 @@ show_tp3          = input.bool(true, "TP3 (R)", inline="tp3", group=grp_ote)
 rr_tp3            = input.float(3.0, "", step=0.1, minval=0.5, inline="tp3", group=grp_ote)
 
 grp_vis = "4. Визуализация и Элементы"
-show_bias_tbl      = input.bool(true, "Таблица MTF Bias", group=grp_vis)
+show_bias_tbl      = input.bool(true, "Таблица MTF Bias", inline="tbl_p", group=grp_vis)
+tbl_pos_str        = input.string("Сверху справа", "", options=["Сверху справа", "Сверху по центру", "Сверху слева", "Снизу справа", "Снизу по центру", "Снизу слева"], inline="tbl_p", group=grp_vis)
 show_fractals      = input.bool(true, "Фракталы: точки", inline="frac", group=grp_vis)
 show_fractal_lbl   = input.bool(true, "подписи (HH/HL/LH/LL)", inline="frac", group=grp_vis)
 show_bos           = input.bool(true, "Линии BoS", group=grp_vis)
@@ -904,7 +905,8 @@ if barstate.islast and not na(selected_sw)
 bias_str(int b) => b == 1 ? "↑" : b == -1 ? "↓" : "—"
 bias_col(int b) => b == 1 ? #00e676 : b == -1 ? #ff5252 : color.gray
 
-var table tbl = table.new(position.top_right, 7, 3, bgcolor=color.new(#131722, 15), border_color=color.new(#2a2e39, 0), border_width=1)
+var _tbl_pos = tbl_pos_str == "Сверху по центру" ? position.top_center : tbl_pos_str == "Сверху слева" ? position.top_left : tbl_pos_str == "Снизу справа" ? position.bottom_right : tbl_pos_str == "Снизу по центру" ? position.bottom_center : tbl_pos_str == "Снизу слева" ? position.bottom_left : position.top_right
+var table tbl = table.new(_tbl_pos, 7, 3, bgcolor=color.new(#131722, 15), border_color=color.new(#2a2e39, 0), border_width=1)
 if barstate.islast and show_bias_tbl
     table.cell(tbl, 0, 0, "MTF Bias & Setup [HTF: " + fmt_tf_label(htf_tf) + "]", text_color=color.white, bgcolor=color.new(#2a2e39, 0), text_size=size.small)
     table.merge_cells(tbl, 0, 0, 6, 0)
