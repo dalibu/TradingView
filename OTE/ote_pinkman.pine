@@ -67,8 +67,8 @@ show_ob            = input.bool(true, "Order Blocks (OB)", group=grp_vis)
 show_poi_mid       = input.bool(true, "Средние линии зон POI", group=grp_vis)
 
 grp_sty = "5. Стили: Структура и Сетка OTE"
-col_bull_str  = input.color(#d1d4dc, "Структура: Bull / Bear", inline="c_str", group=grp_sty)
-col_bear_str  = input.color(#ff5252, "", inline="c_str", group=grp_sty)
+col_bull_str  = input.color(#b2b5be, "Структура: Bull / Bear", inline="c_str", group=grp_sty)
+col_bear_str  = input.color(#b2b5be, "", inline="c_str", group=grp_sty)
 show_pd_zones = input.bool(true, "Фон: Premium / Discount", inline="pd_z", group=grp_sty)
 col_pd_prem   = input.color(color.new(#ff5252, 95), "", inline="pd_z", group=grp_sty)
 col_pd_disc   = input.color(color.new(#00e676, 95), "", inline="pd_z", group=grp_sty)
