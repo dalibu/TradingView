@@ -134,8 +134,19 @@ get_structure_state(len) =>
     [trend, ph, pl, last_ph, last_pl, prev_ph, prev_pl, last_ph_bar, last_pl_bar, bull_bos, bear_bos]
 
 get_bias_only(len) =>
-    [trend, _, _, _, _, _, _, _, _, _, _] = get_structure_state(len)
-    trend
+    ph = ta.pivothigh(high, len, len)
+    pl = ta.pivotlow(low, len, len)
+    var float l_ph = na, var float l_pl = na
+    var int tr = 0
+    if not na(ph)
+        l_ph := ph
+    if not na(pl)
+        l_pl := pl
+    if not na(l_ph) and close > l_ph
+        tr := 1
+    else if not na(l_pl) and close < l_pl
+        tr := -1
+    tr
 
 detect_fvg() =>
     bool bull_fvg = low > high[2] and close[1] > open[1]
@@ -153,22 +164,8 @@ get_htf_data(len) =>
 
 [htf_trend, htf_bull_fvg, htf_b_top, htf_b_bot, htf_bear_fvg, htf_s_top, htf_s_bot] = request.security(syminfo.tickerid, htf_tf, get_htf_data(fractal_len), lookahead=barmerge.lookahead_off)
 
-// Безопасный расчёт 15m Bias: на ТФ <= 15m стандартно, на 1H/4H через lower_tf только на последних 200 барах
-int tf_sec = timeframe.in_seconds()
-bool is_le_15m = tf_sec <= timeframe.in_seconds("15")
-bool is_ltf_supported = tf_sec > timeframe.in_seconds("15") and tf_sec <= timeframe.in_seconds("240")
-
-int bias_15m_std = is_le_15m ? request.security(syminfo.tickerid, "15", get_bias_only(fractal_len), lookahead=barmerge.lookahead_off) : 0
-array<int> arr_15m = is_ltf_supported and (last_bar_index - bar_index <= 200) ? request.security_lower_tf(syminfo.tickerid, "15", get_bias_only(fractal_len)) : array.new<int>()
-
-var int bias_15m_ltf = 0
-if is_ltf_supported and array.size(arr_15m) > 0
-    int last_b = array.get(arr_15m, array.size(arr_15m) - 1)
-    if last_b != 0
-        bias_15m_ltf := last_b
-
-bool has_15m_data = is_le_15m or is_ltf_supported
-int bias_15m = is_le_15m ? bias_15m_std : bias_15m_ltf
+bool has_15m_data = timeframe.in_seconds() <= timeframe.in_seconds("15")
+int bias_15m = has_15m_data ? request.security(syminfo.tickerid, "15", get_bias_only(fractal_len), lookahead=barmerge.lookahead_off) : 0
 
 int bias_1h = request.security(syminfo.tickerid, "60", get_bias_only(fractal_len), lookahead=barmerge.lookahead_off)
 int bias_4h = request.security(syminfo.tickerid, "240", get_bias_only(fractal_len), lookahead=barmerge.lookahead_off)
@@ -245,44 +242,6 @@ var bool bos_pending = false
 var float conf_hi = na, var int conf_hi_bar = na, var float prev_conf_hi = na
 var float conf_lo = na, var int conf_lo_bar = na, var float prev_conf_lo = na
 
-if not na(fast_ph)
-    prev_conf_hi := conf_hi
-    conf_hi := fast_ph
-    conf_hi_bar := bar_index - end_fractal_len
-    // Если этот максимум выше предыдущего и начался от подтверждённого минимума — это новый бычий импульс [HL -> HH]
-    if not na(conf_lo) and not na(conf_lo_bar) and conf_lo_bar < conf_hi_bar and (na(prev_conf_hi) or conf_hi > prev_conf_hi)
-        bool swp = not req_liq_sweep or (not na(prev_conf_lo) and conf_lo < prev_conf_lo)
-        array.unshift(swing_history, SwingObj.new(1, conf_hi, conf_lo, conf_lo_bar, conf_hi_bar, conf_hi_bar, swp, false))
-        impulse_dir := 1, impulse_high := conf_hi, impulse_low := conf_lo, start_bar := conf_lo_bar, bos_bar := conf_hi_bar, liq_swept := swp
-
-if not na(fast_pl)
-    prev_conf_lo := conf_lo
-    conf_lo := fast_pl
-    conf_lo_bar := bar_index - end_fractal_len
-    // Если этот минимум ниже предыдущего и начался от подтверждённого максимума — это новый медвежий импульс [LH -> LL]
-    if not na(conf_hi) and not na(conf_hi_bar) and conf_hi_bar < conf_lo_bar and (na(prev_conf_lo) or conf_lo < prev_conf_lo)
-        bool swp = not req_liq_sweep or (not na(prev_conf_hi) and conf_hi > prev_conf_hi)
-        array.unshift(swing_history, SwingObj.new(-1, conf_hi, conf_lo, conf_hi_bar, conf_lo_bar, conf_lo_bar, swp, false))
-        impulse_dir := -1, impulse_high := conf_hi, impulse_low := conf_lo, start_bar := conf_hi_bar, bos_bar := conf_lo_bar, liq_swept := swp
-
-if array.size(swing_history) > 25
-    array.pop(swing_history)
-
-if array.size(swing_history) > 0
-    for i = 0 to array.size(swing_history) - 1
-        SwingObj sw = array.get(swing_history, i)
-        if not sw.invalidated
-            float r_sw = sw.hi - sw.lo
-            float trg_lvl = sw.dir == -1 ? sw.lo + r_sw * ote_target : sw.hi - r_sw * ote_target
-            // Свинг инвалидируется, если: 1) пробит SL (hi/lo) или 2) цена уже протестировала уровень 0.705 после завершения импульса
-            bool sl_hit = (sw.dir == -1 and high > sw.hi) or (sw.dir == 1 and low < sw.lo)
-            bool already_tested = bar_index > sw.end_bar + end_fractal_len and ((sw.dir == -1 and high >= trg_lvl) or (sw.dir == 1 and low <= trg_lvl))
-            if sl_hit or (skip_tested_ote and already_tested)
-                sw.invalidated := true
-
-// ==========================================
-// ОТРИСОВКА FVG, IFVG И OB СО СРЕДНИМИ ЛИНИЯМИ
-// ==========================================
 type ZoneObj
     box bx
     line mid
@@ -296,131 +255,174 @@ type ZoneObj
 var array<ZoneObj> fvg_list = array.new<ZoneObj>()
 var array<ZoneObj> ob_list  = array.new<ZoneObj>()
 
-// Создание нового FVG
-if bull_fvg or bear_fvg
-    int d = bull_fvg ? 1 : -1
-    float t = bull_fvg ? b_top : s_top
-    float b = bull_fvg ? b_bot : s_bot
-    float m = (t + b) / 2
-    color c_bg  = d == 1 ? col_fvg_bull_bg : col_fvg_bear_bg
-    color c_brd = d == 1 ? col_fvg_bull_brd : col_fvg_bear_brd
-    box new_bx = show_all_fvg ? box.new(bar_index - 2, t, bar_index, b, bgcolor=c_bg, border_color=w_fvg_brd > 0 ? c_brd : na, border_width=math.max(1, w_fvg_brd)) : na
-    line new_ln = (show_all_fvg and show_poi_mid) ? line.new(bar_index - 2, m, bar_index, m, color=c_brd, style=get_line_style(st_poi_mid), width=w_poi_mid) : na
-    array.push(fvg_list, ZoneObj.new(new_bx, new_ln, t, b, d, bar_index - 2, false, false))
+bool in_active_window = (last_bar_index - bar_index) <= math.max(350, zones_lookback + 50)
+if in_active_window
+    if not na(fast_ph)
+        prev_conf_hi := conf_hi
+        conf_hi := fast_ph
+        conf_hi_bar := bar_index - end_fractal_len
+        // Если этот максимум выше предыдущего и начался от подтверждённого минимума — это новый бычий импульс [HL -> HH]
+        if not na(conf_lo) and not na(conf_lo_bar) and conf_lo_bar < conf_hi_bar and (na(prev_conf_hi) or conf_hi > prev_conf_hi)
+            bool swp = not req_liq_sweep or (not na(prev_conf_lo) and conf_lo < prev_conf_lo)
+            array.unshift(swing_history, SwingObj.new(1, conf_hi, conf_lo, conf_lo_bar, conf_hi_bar, conf_hi_bar, swp, false))
+            impulse_dir := 1, impulse_high := conf_hi, impulse_low := conf_lo, start_bar := conf_lo_bar, bos_bar := conf_hi_bar, liq_swept := swp
 
-// Обновление, инверсия в IFVG и очистка FVG по глубине свечей
-if array.size(fvg_list) > 0
-    for i = array.size(fvg_list) - 1 to 0
-        ZoneObj z = array.get(fvg_list, i)
-        if bar_index - z.start_bar > zones_lookback
-            if not na(z.bx)
-                box.delete(z.bx)
-            if not na(z.mid)
-                line.delete(z.mid)
-            array.remove(fvg_list, i)
-            continue
+    if not na(fast_pl)
+        prev_conf_lo := conf_lo
+        conf_lo := fast_pl
+        conf_lo_bar := bar_index - end_fractal_len
+        // Если этот минимум ниже предыдущего и начался от подтверждённого максимума — это новый медвежий импульс [LH -> LL]
+        if not na(conf_hi) and not na(conf_hi_bar) and conf_hi_bar < conf_lo_bar and (na(prev_conf_lo) or conf_lo < prev_conf_lo)
+            bool swp = not req_liq_sweep or (not na(prev_conf_hi) and conf_hi > prev_conf_hi)
+            array.unshift(swing_history, SwingObj.new(-1, conf_hi, conf_lo, conf_hi_bar, conf_lo_bar, conf_lo_bar, swp, false))
+            impulse_dir := -1, impulse_high := conf_hi, impulse_low := conf_lo, start_bar := conf_hi_bar, bos_bar := conf_lo_bar, liq_swept := swp
 
-        // Если FVG уже был перекрыт ранее, не продлеваем его дальше вправо и ждём только истечения zones_lookback
-        if z.is_mitigated
-            if not show_mitigated_fvg
+    if array.size(swing_history) > 25
+        array.pop(swing_history)
+
+    if array.size(swing_history) > 0
+        for i = 0 to array.size(swing_history) - 1
+            SwingObj sw = array.get(swing_history, i)
+            if not sw.invalidated
+                float r_sw = sw.hi - sw.lo
+                float trg_lvl = sw.dir == -1 ? sw.lo + r_sw * ote_target : sw.hi - r_sw * ote_target
+                // Свинг инвалидируется, если: 1) пробит SL (hi/lo) или 2) цена уже протестировала уровень 0.705 после завершения импульса
+                bool sl_hit = (sw.dir == -1 and high > sw.hi) or (sw.dir == 1 and low < sw.lo)
+                bool already_tested = bar_index > sw.end_bar + end_fractal_len and ((sw.dir == -1 and high >= trg_lvl) or (sw.dir == 1 and low <= trg_lvl))
+                if sl_hit or (skip_tested_ote and already_tested)
+                    sw.invalidated := true
+
+    // ==========================================
+    // ОТРИСОВКА FVG, IFVG И OB СО СРЕДНИМИ ЛИНИЯМИ
+    // ==========================================
+
+
+    // Создание нового FVG
+    if bull_fvg or bear_fvg
+        int d = bull_fvg ? 1 : -1
+        float t = bull_fvg ? b_top : s_top
+        float b = bull_fvg ? b_bot : s_bot
+        float m = (t + b) / 2
+        color c_bg  = d == 1 ? col_fvg_bull_bg : col_fvg_bear_bg
+        color c_brd = d == 1 ? col_fvg_bull_brd : col_fvg_bear_brd
+        box new_bx = show_all_fvg ? box.new(bar_index - 2, t, bar_index, b, bgcolor=c_bg, border_color=w_fvg_brd > 0 ? c_brd : na, border_width=math.max(1, w_fvg_brd)) : na
+        line new_ln = (show_all_fvg and show_poi_mid) ? line.new(bar_index - 2, m, bar_index, m, color=c_brd, style=get_line_style(st_poi_mid), width=w_poi_mid) : na
+        array.push(fvg_list, ZoneObj.new(new_bx, new_ln, t, b, d, bar_index - 2, false, false))
+
+    // Обновление, инверсия в IFVG и очистка FVG по глубине свечей
+    if array.size(fvg_list) > 0
+        for i = array.size(fvg_list) - 1 to 0
+            ZoneObj z = array.get(fvg_list, i)
+            if bar_index - z.start_bar > zones_lookback
                 if not na(z.bx)
                     box.delete(z.bx)
                 if not na(z.mid)
                     line.delete(z.mid)
                 array.remove(fvg_list, i)
-            continue
+                continue
 
-        float z_h = math.max(1e-10, z.top - z.bot)
-        float body_hi = math.max(open, close)
-        float body_lo = math.min(open, close)
-
-        // Сначала проверяем полный пробой классического FVG закрытием тела -> инверсия в IFVG
-        bool inv_to_bear = show_ifvg and not z.is_ifvg and z.dir == 1 and close < z.bot and bar_index > z.start_bar + 2
-        bool inv_to_bull = show_ifvg and not z.is_ifvg and z.dir == -1 and close > z.top and bar_index > z.start_bar + 2
-        if inv_to_bear or inv_to_bull
-            z.is_ifvg := true
-            z.dir := inv_to_bull ? 1 : -1
-            if show_ifvg
-                if na(z.bx)
-                    float m = (z.top + z.bot) / 2
-                    z.bx := box.new(z.start_bar, z.top, bar_index, z.bot, bgcolor=col_ifvg_bg, border_color=w_ifvg_brd > 0 ? col_ifvg_brd : na, border_width=math.max(1, w_ifvg_brd))
-                    z.mid := show_poi_mid ? line.new(z.start_bar, m, bar_index, m, color=col_ifvg_brd, style=get_line_style(st_poi_mid), width=w_poi_mid) : na
-                else
-                    box.set_bgcolor(z.bx, col_ifvg_bg)
-                    box.set_border_color(z.bx, w_ifvg_brd > 0 ? col_ifvg_brd : na)
-                    box.set_border_width(z.bx, math.max(1, w_ifvg_brd))
-                    line.set_color(z.mid, col_ifvg_brd)
-            else
-                if not na(z.bx)
-                    box.delete(z.bx)
-                    z.bx := na
-                if not na(z.mid)
-                    line.delete(z.mid)
-                    z.mid := na
-        else if bar_index > z.start_bar + 2
-            // Проверяем перекрытие зоны телом свечи на заданный % (Mitigation)
-            float pen_pct = z.dir == 1 ? ((z.top - body_lo) / z_h) * 100.0 : ((body_hi - z.bot) / z_h) * 100.0
-            if pen_pct >= mitigation_pct
-                if not z.is_ifvg and show_mitigated_fvg and show_all_fvg
-                    z.is_mitigated := true
-                    color c_mit_bg = z.dir == 1 ? col_mit_bull_bg : col_mit_bear_bg
-                    if not na(z.bx)
-                        box.set_right(z.bx, bar_index)
-                        box.set_bgcolor(z.bx, c_mit_bg)
-                        box.set_border_color(z.bx, w_mit_brd > 0 ? col_mit_brd : na)
-                        box.set_border_width(z.bx, math.max(1, w_mit_brd))
-                        box.set_border_style(z.bx, line.style_dotted)
-                    if not na(z.mid)
-                        line.set_x2(z.mid, bar_index)
-                        line.set_color(z.mid, col_mit_brd)
-                    continue
-                else
+            // Если FVG уже был перекрыт ранее, не продлеваем его дальше вправо и ждём только истечения zones_lookback
+            if z.is_mitigated
+                if not show_mitigated_fvg
                     if not na(z.bx)
                         box.delete(z.bx)
                     if not na(z.mid)
                         line.delete(z.mid)
                     array.remove(fvg_list, i)
-                    continue
+                continue
 
-        if not na(z.bx)
-            box.set_right(z.bx, bar_index + 3)
-        if not na(z.mid)
-            line.set_x2(z.mid, bar_index + 3)
+            float z_h = math.max(1e-10, z.top - z.bot)
+            float body_hi = math.max(open, close)
+            float body_lo = math.min(open, close)
 
-// Поиск и отрисовка Order Blocks (OB) при сломе структуры BoS
-if show_ob and (bull_bos or bear_bos)
-    int ob_dir = bull_bos ? 1 : -1
-    float ob_t = na, float ob_b = na, int ob_x = na
-    // Ищем последнюю противоположную свечу перед импульсом (в пределах 15 баров)
-    for k = 1 to 15
-        if ob_dir == 1 and close[k] < open[k]
-            ob_t := high[k], ob_b := low[k], ob_x := bar_index - k
-            break
-        if ob_dir == -1 and close[k] > open[k]
-            ob_t := high[k], ob_b := low[k], ob_x := bar_index - k
-            break
-    if not na(ob_t)
-        float ob_m = (ob_t + ob_b) / 2
-        color c_ob_bg  = ob_dir == 1 ? col_ob_bull_bg : col_ob_bear_bg
-        color c_ob_brd = ob_dir == 1 ? col_ob_bull_brd : col_ob_bear_brd
-        box b_ob = box.new(ob_x, ob_t, bar_index, ob_b, bgcolor=c_ob_bg, border_color=w_ob_brd > 0 ? c_ob_brd : na, border_width=math.max(1, w_ob_brd))
-        line l_ob = show_poi_mid ? line.new(ob_x, ob_m, bar_index, ob_m, color=c_ob_brd, style=get_line_style(st_poi_mid), width=w_poi_mid) : na
-        array.push(ob_list, ZoneObj.new(b_ob, l_ob, ob_t, ob_b, ob_dir, ob_x, false, false))
+            // Сначала проверяем полный пробой классического FVG закрытием тела -> инверсия в IFVG
+            bool inv_to_bear = show_ifvg and not z.is_ifvg and z.dir == 1 and close < z.bot and bar_index > z.start_bar + 2
+            bool inv_to_bull = show_ifvg and not z.is_ifvg and z.dir == -1 and close > z.top and bar_index > z.start_bar + 2
+            if inv_to_bear or inv_to_bull
+                z.is_ifvg := true
+                z.dir := inv_to_bull ? 1 : -1
+                if show_ifvg
+                    if na(z.bx)
+                        float m = (z.top + z.bot) / 2
+                        z.bx := box.new(z.start_bar, z.top, bar_index, z.bot, bgcolor=col_ifvg_bg, border_color=w_ifvg_brd > 0 ? col_ifvg_brd : na, border_width=math.max(1, w_ifvg_brd))
+                        z.mid := show_poi_mid ? line.new(z.start_bar, m, bar_index, m, color=col_ifvg_brd, style=get_line_style(st_poi_mid), width=w_poi_mid) : na
+                    else
+                        box.set_bgcolor(z.bx, col_ifvg_bg)
+                        box.set_border_color(z.bx, w_ifvg_brd > 0 ? col_ifvg_brd : na)
+                        box.set_border_width(z.bx, math.max(1, w_ifvg_brd))
+                        line.set_color(z.mid, col_ifvg_brd)
+                else
+                    if not na(z.bx)
+                        box.delete(z.bx)
+                        z.bx := na
+                    if not na(z.mid)
+                        line.delete(z.mid)
+                        z.mid := na
+            else if bar_index > z.start_bar + 2
+                // Проверяем перекрытие зоны телом свечи на заданный % (Mitigation)
+                float pen_pct = z.dir == 1 ? ((z.top - body_lo) / z_h) * 100.0 : ((body_hi - z.bot) / z_h) * 100.0
+                if pen_pct >= mitigation_pct
+                    if not z.is_ifvg and show_mitigated_fvg and show_all_fvg
+                        z.is_mitigated := true
+                        color c_mit_bg = z.dir == 1 ? col_mit_bull_bg : col_mit_bear_bg
+                        if not na(z.bx)
+                            box.set_right(z.bx, bar_index)
+                            box.set_bgcolor(z.bx, c_mit_bg)
+                            box.set_border_color(z.bx, w_mit_brd > 0 ? col_mit_brd : na)
+                            box.set_border_width(z.bx, math.max(1, w_mit_brd))
+                            box.set_border_style(z.bx, line.style_dotted)
+                        if not na(z.mid)
+                            line.set_x2(z.mid, bar_index)
+                            line.set_color(z.mid, col_mit_brd)
+                        continue
+                    else
+                        if not na(z.bx)
+                            box.delete(z.bx)
+                        if not na(z.mid)
+                            line.delete(z.mid)
+                        array.remove(fvg_list, i)
+                        continue
 
-// Продление и очистка Order Blocks
-if array.size(ob_list) > 0
-    for i = array.size(ob_list) - 1 to 0
-        ZoneObj ob = array.get(ob_list, i)
-        float ob_h = math.max(1e-10, ob.top - ob.bot)
-        float ob_pen = ob.dir == 1 ? ((ob.top - math.min(open, close)) / ob_h) * 100.0 : ((math.max(open, close) - ob.bot) / ob_h) * 100.0
-        bool broken = bar_index > ob.start_bar + 1 and ob_pen >= mitigation_pct
-        if bar_index - ob.start_bar > zones_lookback or broken
-            box.delete(ob.bx)
-            line.delete(ob.mid)
-            array.remove(ob_list, i)
-        else
-            box.set_right(ob.bx, bar_index + 3)
-            line.set_x2(ob.mid, bar_index + 3)
+            if not na(z.bx)
+                box.set_right(z.bx, bar_index + 3)
+            if not na(z.mid)
+                line.set_x2(z.mid, bar_index + 3)
+
+    // Поиск и отрисовка Order Blocks (OB) при сломе структуры BoS
+    if show_ob and (bull_bos or bear_bos)
+        int ob_dir = bull_bos ? 1 : -1
+        float ob_t = na, float ob_b = na, int ob_x = na
+        // Ищем последнюю противоположную свечу перед импульсом (в пределах 15 баров)
+        for k = 1 to 15
+            if ob_dir == 1 and close[k] < open[k]
+                ob_t := high[k], ob_b := low[k], ob_x := bar_index - k
+                break
+            if ob_dir == -1 and close[k] > open[k]
+                ob_t := high[k], ob_b := low[k], ob_x := bar_index - k
+                break
+        if not na(ob_t)
+            float ob_m = (ob_t + ob_b) / 2
+            color c_ob_bg  = ob_dir == 1 ? col_ob_bull_bg : col_ob_bear_bg
+            color c_ob_brd = ob_dir == 1 ? col_ob_bull_brd : col_ob_bear_brd
+            box b_ob = box.new(ob_x, ob_t, bar_index, ob_b, bgcolor=c_ob_bg, border_color=w_ob_brd > 0 ? c_ob_brd : na, border_width=math.max(1, w_ob_brd))
+            line l_ob = show_poi_mid ? line.new(ob_x, ob_m, bar_index, ob_m, color=c_ob_brd, style=get_line_style(st_poi_mid), width=w_poi_mid) : na
+            array.push(ob_list, ZoneObj.new(b_ob, l_ob, ob_t, ob_b, ob_dir, ob_x, false, false))
+
+    // Продление и очистка Order Blocks
+    if array.size(ob_list) > 0
+        for i = array.size(ob_list) - 1 to 0
+            ZoneObj ob = array.get(ob_list, i)
+            float ob_h = math.max(1e-10, ob.top - ob.bot)
+            float ob_pen = ob.dir == 1 ? ((ob.top - math.min(open, close)) / ob_h) * 100.0 : ((math.max(open, close) - ob.bot) / ob_h) * 100.0
+            bool broken = bar_index > ob.start_bar + 1 and ob_pen >= mitigation_pct
+            if bar_index - ob.start_bar > zones_lookback or broken
+                box.delete(ob.bx)
+                line.delete(ob.mid)
+                array.remove(ob_list, i)
+            else
+                box.set_right(ob.bx, bar_index + 3)
+                line.set_x2(ob.mid, bar_index + 3)
+
 
 SwingObj selected_sw = na
 bool found_valid = false
