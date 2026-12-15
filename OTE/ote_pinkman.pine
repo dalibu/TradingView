@@ -4,7 +4,8 @@ indicator("SMC OTE + FVG + Structure [Pinkman Pro]", overlay=true, max_boxes_cou
 grp_htf = "1. Старший таймфрейм (HTF)"
 auto_htf    = input.bool(true, "Авто-HTF (1m→5m, 3m→15m, 5m→1H, 15m→4H, 4H→1D, 1D→1W, 1W→1M)", group=grp_htf)
 manual_htf  = input.timeframe("240", "Ручной HTF (если авто-выбор выключен)", group=grp_htf)
-use_htf_fvg = input.bool(false, "Учитывать FVG со старшего ТФ (строгий фильтр)", group=grp_htf)
+req_htf_bias = input.bool(true, "Учитывать совпадение направления (HTF Bias)", group=grp_htf)
+use_htf_fvg  = input.bool(false, "Учитывать FVG со старшего ТФ (в зоне OTE)", group=grp_htf)
 
 fmt_tf_label(string tf) =>
     tf == "5" ? "5m" : tf == "15" ? "15m" : tf == "30" ? "30m" : tf == "60" ? "1H" : tf == "240" ? "4H" : tf == "D" ? "1D" : tf == "W" ? "1W" : tf == "M" ? "1M" : tf
@@ -512,7 +513,8 @@ if barstate.islast and array.size(swing_history) > 0
                     break
 
         bool htf_ok = not use_htf_fvg or (sw.dir == -1 and not na(active_htf_bear_top) and active_htf_bear_bot <= _ote_t and active_htf_bear_top >= _ote_b) or (sw.dir == 1 and not na(active_htf_bull_top) and active_htf_bull_bot <= _ote_t and active_htf_bull_top >= _ote_b)
-        bool trend_ok = (sw.dir == 1 and htf_trend == 1) or (sw.dir == -1 and htf_trend == -1)
+        bool bias_match = (sw.dir == 1 and htf_trend == 1) or (sw.dir == -1 and htf_trend == -1)
+        bool trend_ok = not req_htf_bias or bias_match
 
         if sw.swept and has_fvg and htf_ok and trend_ok
             selected_sw := sw, found_valid := true, ltf_fvg_ok := true, htf_aligned := true
@@ -647,7 +649,9 @@ if barstate.islast and show_bias_tbl
     color hfvg_col  = not use_htf_fvg ? color.gray : (htf_fvg_hit ? #00e676 : #ff5252)
 
     table.cell(tbl, 0, 2, "Факторы", text_color=color.silver, text_size=size.small)
-    table.cell(tbl, 1, 2, "HTF " + (htf_aligned ? "✔" : "✖"), text_color=htf_aligned ? #00e676 : #ff5252, text_size=size.small)
+    string htf_b_txt = not req_htf_bias ? "HTF —" : (htf_aligned ? "HTF ✔" : "HTF ✖")
+    color htf_b_col  = not req_htf_bias ? color.gray : (htf_aligned ? #00e676 : #ff5252)
+    table.cell(tbl, 1, 2, htf_b_txt, text_color=htf_b_col, text_size=size.small)
     table.cell(tbl, 2, 2, "BOS " + (has_sw ? "✔" : "✖"), text_color=has_sw ? #00e676 : #ff5252, text_size=size.small)
     table.cell(tbl, 3, 2, sweep_txt, text_color=sweep_col, text_size=size.small)
     table.cell(tbl, 4, 2, "FVG " + (ltf_fvg_ok ? "✔" : "✖"), text_color=ltf_fvg_ok ? #00e676 : #ff5252, text_size=size.small)
