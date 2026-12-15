@@ -48,8 +48,8 @@ show_bias_tbl      = input.bool(true, "Таблица MTF Bias", group=grp_vis)
 show_fractals      = input.bool(true, "Фракталы: точки", inline="frac", group=grp_vis)
 show_fractal_lbl   = input.bool(true, "подписи (HH/HL/LH/LL)", inline="frac", group=grp_vis)
 show_bos           = input.bool(true, "Линии BoS", group=grp_vis)
-show_liq           = input.bool(true, "Ликвидность (BSL / SSL)", inline="liq_v", group=grp_vis)
-show_eq_hl         = input.bool(true, "Равные (EQH / EQL)", inline="liq_v", group=grp_vis)
+show_liq           = input.bool(true, "SSL / BSL", inline="liq_v", group=grp_vis)
+show_eq_hl         = input.bool(true, "EQL / EQH", inline="liq_v", group=grp_vis)
 show_swept_liq     = input.bool(false, "Оставлять снятую ликвидность (Swept)", group=grp_vis)
 show_fib           = input.bool(true, "Сетка Фибоначчи и зона OTE", inline="fib", group=grp_vis)
 show_fallback_fib  = input.bool(false, "и без активного сетапа", inline="fib", group=grp_vis)
@@ -62,7 +62,7 @@ show_ob            = input.bool(true, "Order Blocks (OB)", group=grp_vis)
 show_poi_mid       = input.bool(true, "Средние линии зон POI", group=grp_vis)
 
 grp_sty = "5. Стили: Структура и Сетка OTE"
-col_bull_str  = input.color(#00e676, "Структура: Bull / Bear", inline="c_str", group=grp_sty)
+col_bull_str  = input.color(#d1d4dc, "Структура: Bull / Bear", inline="c_str", group=grp_sty)
 col_bear_str  = input.color(#ff5252, "", inline="c_str", group=grp_sty)
 show_pd_zones = input.bool(true, "Фон: Premium / Discount", inline="pd_z", group=grp_sty)
 col_pd_prem   = input.color(color.new(#ff5252, 95), "", inline="pd_z", group=grp_sty)
@@ -74,19 +74,19 @@ st_eq_line    = input.string("Dotted", "", options=["Solid", "Dashed", "Dotted"]
 col_ote_prem  = input.color(color.new(#ff9800, 92), "Зона OTE: Premium / Discount", inline="c_ote", group=grp_sty)
 col_ote_disc  = input.color(color.new(#00bcd4, 92), "", inline="c_ote", group=grp_sty)
 col_ote_line  = input.color(#ffeb3b, "Линия входа OTE", inline="l_trg", group=grp_sty)
-w_ote_line    = input.int(2, "", minval=1, maxval=4, inline="l_trg", group=grp_sty)
+w_ote_line    = input.int(1, "", minval=1, maxval=4, inline="l_trg", group=grp_sty)
 st_ote_line   = input.string("Solid", "", options=["Solid", "Dashed", "Dotted"], inline="l_trg", group=grp_sty)
 w_ote_bounds  = input.int(1, "Границы OTE: Толщ. / Стиль", minval=1, maxval=4, inline="l_bnd", group=grp_sty)
 st_ote_bound  = input.string("Dashed", "", options=["Solid", "Dashed", "Dotted"], inline="l_bnd", group=grp_sty)
 
-col_bsl_line  = input.color(color.new(#00bcd4, 20), "BSL / SSL: Цвета", inline="l_liq", group=grp_sty)
-col_ssl_line  = input.color(color.new(#ff9800, 20), "", inline="l_liq", group=grp_sty)
+col_bsl_line  = input.color(#9598a1, "BSL / SSL: Цвета", inline="l_liq", group=grp_sty)
+col_ssl_line  = input.color(#9598a1, "", inline="l_liq", group=grp_sty)
 w_liq_line    = input.int(1, "", minval=1, maxval=4, inline="l_liq", group=grp_sty)
-st_liq_line   = input.string("Dashed", "", options=["Solid", "Dashed", "Dotted"], inline="l_liq", group=grp_sty)
-col_eqh_line  = input.color(color.new(#e040fb, 15), "EQH / EQL: Цвета", inline="l_eqhl", group=grp_sty)
-col_eql_line  = input.color(color.new(#ffeb3b, 15), "", inline="l_eqhl", group=grp_sty)
+st_liq_line   = input.string("Solid", "", options=["Solid", "Dashed", "Dotted"], inline="l_liq", group=grp_sty)
+col_eqh_line  = input.color(#9598a1, "EQH / EQL: Цвета", inline="l_eqhl", group=grp_sty)
+col_eql_line  = input.color(#9598a1, "", inline="l_eqhl", group=grp_sty)
 w_eqhl_line   = input.int(1, "", minval=1, maxval=4, inline="l_eqhl", group=grp_sty)
-st_eqhl_line  = input.string("Solid", "", options=["Solid", "Dashed", "Dotted"], inline="l_eqhl", group=grp_sty)
+st_eqhl_line  = input.string("Dashed", "", options=["Solid", "Dashed", "Dotted"], inline="l_eqhl", group=grp_sty)
 
 grp_poi_sty = "6. Стили: Зоны POI (FVG / IFVG / OB)"
 col_htf_bull_bg  = input.color(color.new(#2962ff, 94), "HTF FVG: Фон (Bull / Bear)", inline="s_htf1", group=grp_poi_sty)
@@ -293,6 +293,7 @@ type LiqObj
     float price
     int dir
     int start_bar
+    int line_x1
     bool is_eq
     bool swept
 
@@ -503,11 +504,11 @@ if in_active_window
             float lvl = math.max(ph, prev_ph)
             line l = line.new(prev_lq_ph_bar, lvl, bar_index + 5, lvl, color=col_eqh_line, width=w_eqhl_line, style=_st_eqhl)
             label lb = label.new(bar_index + 5, lvl, "EQH", style=label.style_label_left, color=color.new(color.black, 100), textcolor=col_eqh_line, size=size.small)
-            array.unshift(liq_list, LiqObj.new(l, lb, lvl, 1, p_x, true, false))
+            array.unshift(liq_list, LiqObj.new(l, lb, lvl, 1, p_x, prev_lq_ph_bar, true, false))
         else if show_liq
             line l = line.new(p_x, ph, bar_index + 5, ph, color=col_bsl_line, width=w_liq_line, style=_st_liq)
             label lb = label.new(bar_index + 5, ph, "BSL", style=label.style_label_left, color=color.new(color.black, 100), textcolor=col_bsl_line, size=size.small)
-            array.unshift(liq_list, LiqObj.new(l, lb, ph, 1, p_x, false, false))
+            array.unshift(liq_list, LiqObj.new(l, lb, ph, 1, p_x, p_x, false, false))
         prev_lq_ph_bar := p_x
 
     if not na(pl)
@@ -517,11 +518,11 @@ if in_active_window
             float lvl = math.min(pl, prev_pl)
             line l = line.new(prev_lq_pl_bar, lvl, bar_index + 5, lvl, color=col_eql_line, width=w_eqhl_line, style=_st_eqhl)
             label lb = label.new(bar_index + 5, lvl, "EQL", style=label.style_label_left, color=color.new(color.black, 100), textcolor=col_eql_line, size=size.small)
-            array.unshift(liq_list, LiqObj.new(l, lb, lvl, -1, p_x, true, false))
+            array.unshift(liq_list, LiqObj.new(l, lb, lvl, -1, p_x, prev_lq_pl_bar, true, false))
         else if show_liq
             line l = line.new(p_x, pl, bar_index + 5, pl, color=col_ssl_line, width=w_liq_line, style=_st_liq)
             label lb = label.new(bar_index + 5, pl, "SSL", style=label.style_label_left, color=color.new(color.black, 100), textcolor=col_ssl_line, size=size.small)
-            array.unshift(liq_list, LiqObj.new(l, lb, pl, -1, p_x, false, false))
+            array.unshift(liq_list, LiqObj.new(l, lb, pl, -1, p_x, p_x, false, false))
         prev_lq_pl_bar := p_x
 
     if array.size(liq_list) > 25
@@ -532,6 +533,13 @@ if in_active_window
     if array.size(liq_list) > 0
         for i = array.size(liq_list) - 1 to 0
             LiqObj lq = array.get(liq_list, i)
+            // Если уровень пробит сломом структуры (BoS), удаляем дублирующую линию ликвидности
+            bool is_bos_lvl = (bull_bos and not na(last_ph_bar) and (lq.start_bar == last_ph_bar or lq.line_x1 == last_ph_bar)) or (bear_bos and not na(last_pl_bar) and (lq.start_bar == last_pl_bar or lq.line_x1 == last_pl_bar))
+            if is_bos_lvl
+                line.delete(lq.ln)
+                label.delete(lq.lbl)
+                array.remove(liq_list, i)
+                continue
             if bar_index - lq.start_bar > zones_lookback
                 line.delete(lq.ln)
                 label.delete(lq.lbl)
@@ -549,8 +557,10 @@ if in_active_window
                 if show_swept_liq
                     line.set_x2(lq.ln, bar_index)
                     line.set_style(lq.ln, line.style_dotted)
-                    label.set_x(lq.lbl, bar_index)
-                    label.set_text(lq.lbl, (lq.is_eq ? (lq.dir == 1 ? "EQH" : "EQL") : (lq.dir == 1 ? "BSL" : "SSL")) + " x")
+                    int mid_x = math.round((lq.line_x1 + bar_index) / 2)
+                    label.set_x(lq.lbl, mid_x)
+                    label.set_style(lq.lbl, label.style_label_down)
+                    label.set_text(lq.lbl, "x")
                 else
                     line.delete(lq.ln)
                     label.delete(lq.lbl)
