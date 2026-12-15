@@ -2,8 +2,18 @@
 indicator("SMC OTE + FVG + Structure [Pinkman Pro]", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500)
 
 grp_htf = "1. Старший таймфрейм (HTF)"
-htf_tf      = input.timeframe("240", "Таймфрейм контекста (по умолч. 4H)", group=grp_htf)
+auto_htf    = input.bool(true, "Авто-HTF (1m→5m, 3m→15m, 5m→1H, 15m→4H, 4H→1D, 1D→1W, 1W→1M)", group=grp_htf)
+manual_htf  = input.timeframe("240", "Ручной HTF (если авто-выбор выключен)", group=grp_htf)
 use_htf_fvg = input.bool(false, "Учитывать FVG со старшего ТФ (строгий фильтр)", group=grp_htf)
+
+fmt_tf_label(string tf) =>
+    tf == "5" ? "5m" : tf == "15" ? "15m" : tf == "30" ? "30m" : tf == "60" ? "1H" : tf == "240" ? "4H" : tf == "D" ? "1D" : tf == "W" ? "1W" : tf == "M" ? "1M" : tf
+
+get_auto_htf() =>
+    string tf = timeframe.period
+    tf == "1" ? "5" : tf == "3" ? "15" : tf == "5" ? "60" : tf == "15" ? "240" : tf == "30" ? "240" : tf == "60" ? "D" : tf == "240" ? "D" : tf == "D" ? "W" : "M"
+
+string htf_tf = auto_htf ? get_auto_htf() : manual_htf
 
 grp_str = "2. Структура и Ликвидность"
 fractal_type    = input.string("5 свечей (2+1+2)", "Тип фрактала структуры", options=["3 свечи (1+1+1)", "5 свечей (2+1+2)", "7 свечей (3+1+3)", "11 свечей (5+1+5)"], group=grp_str)
@@ -40,6 +50,7 @@ show_bos           = input.bool(true, "Линии BoS", group=grp_vis)
 show_fib           = input.bool(true, "Сетка Фибоначчи и зона OTE", inline="fib", group=grp_vis)
 show_fallback_fib  = input.bool(false, "и без активного сетапа", inline="fib", group=grp_vis)
 zones_lookback     = input.int(150, "Глубина отображения зон (свечей)", minval=20, maxval=1000, group=grp_vis)
+show_htf_fvg_box   = input.bool(true, "Показывать FVG старшего ТФ (HTF)", group=grp_vis)
 show_all_fvg       = input.bool(true, "FVG", inline="fvg_vis", group=grp_vis)
 show_mitigated_fvg = input.bool(false, "перекрытые (Mitigated)", inline="fvg_vis", group=grp_vis)
 show_ifvg          = input.bool(true, "IFVG (инверсия FVG)", group=grp_vis)
@@ -65,6 +76,14 @@ w_ote_bounds  = input.int(1, "Границы OTE: Толщ. / Стиль", minva
 st_ote_bound  = input.string("Dashed", "", options=["Solid", "Dashed", "Dotted"], inline="l_bnd", group=grp_sty)
 
 grp_poi_sty = "6. Стили: Зоны POI (FVG / IFVG / OB)"
+col_htf_bull_bg  = input.color(color.new(#2962ff, 94), "HTF FVG: Фон (Bull / Bear)", inline="s_htf1", group=grp_poi_sty)
+col_htf_bear_bg  = input.color(color.new(#ff5252, 94), "", inline="s_htf1", group=grp_poi_sty)
+col_htf_brd      = input.color(color.new(color.gray, 55), "HTF FVG: Рамка / Толщ. / Стиль", inline="s_htf2", group=grp_poi_sty)
+w_htf_brd        = input.int(1, "", minval=0, maxval=4, inline="s_htf2", group=grp_poi_sty)
+st_htf_brd       = input.string("Dashed", "", options=["Solid", "Dashed", "Dotted"], inline="s_htf2", group=grp_poi_sty)
+show_htf_lbl     = input.bool(true, "HTF FVG: Метка (напр. FVG 4H)", inline="s_htf3", group=grp_poi_sty)
+col_htf_lbl      = input.color(color.new(color.silver, 20), "", inline="s_htf3", group=grp_poi_sty)
+sz_htf_lbl       = input.string("small", "", options=["tiny", "small", "normal"], inline="s_htf3", group=grp_poi_sty)
 col_fvg_bull_bg  = input.color(color.new(#2962ff, 88), "FVG Bull: Фон / Рамка", inline="s_fvgb", group=grp_poi_sty)
 col_fvg_bull_brd = input.color(color.new(#2962ff, 65), "", inline="s_fvgb", group=grp_poi_sty)
 col_fvg_bear_bg  = input.color(color.new(#ff5252, 88), "FVG Bear: Фон / Рамка", inline="s_fvgs", group=grp_poi_sty)
@@ -408,7 +427,45 @@ if in_active_window
             line l_ob = show_poi_mid ? line.new(ob_x, ob_m, bar_index, ob_m, color=c_ob_brd, style=get_line_style(st_poi_mid), width=w_poi_mid) : na
             array.push(ob_list, ZoneObj.new(b_ob, l_ob, ob_t, ob_b, ob_dir, ob_x, false, false))
 
-    // Продление и очистка Order Blocks
+    
+// Отрисовка актуальных FVG старшего таймфрейма (макс. 4 зоны для экономии ресурсов)
+var array<ZoneObj> htf_fvg_boxes = array.new<ZoneObj>()
+
+if in_active_window
+    bool new_htf_bull = htf_bull_fvg and (array.size(htf_fvg_boxes) == 0 or array.get(htf_fvg_boxes, 0).top != htf_b_top)
+    bool new_htf_bear = htf_bear_fvg and (array.size(htf_fvg_boxes) == 0 or array.get(htf_fvg_boxes, 0).top != htf_s_top)
+
+    string htf_txt = show_htf_lbl ? "FVG " + fmt_tf_label(htf_tf) : ""
+    _htf_tsize = sz_htf_lbl == "tiny" ? size.tiny : sz_htf_lbl == "normal" ? size.normal : size.small
+    _htf_bst = get_line_style(st_htf_brd)
+    _htf_bcol = w_htf_brd > 0 ? col_htf_brd : na
+    int _htf_bw = math.max(1, w_htf_brd)
+
+    if new_htf_bull
+        box bx = show_htf_fvg_box ? box.new(bar_index, htf_b_top, bar_index + 5, htf_b_bot, bgcolor=col_htf_bull_bg, border_color=_htf_bcol, border_style=_htf_bst, border_width=_htf_bw, text=htf_txt, text_color=col_htf_lbl, text_size=_htf_tsize, text_halign=text.align_right, text_valign=text.align_center) : na
+        array.unshift(htf_fvg_boxes, ZoneObj.new(bx, na, htf_b_top, htf_b_bot, 1, bar_index, false, false))
+    if new_htf_bear
+        box bx = show_htf_fvg_box ? box.new(bar_index, htf_s_top, bar_index + 5, htf_s_bot, bgcolor=col_htf_bear_bg, border_color=_htf_bcol, border_style=_htf_bst, border_width=_htf_bw, text=htf_txt, text_color=col_htf_lbl, text_size=_htf_tsize, text_halign=text.align_right, text_valign=text.align_center) : na
+        array.unshift(htf_fvg_boxes, ZoneObj.new(bx, na, htf_s_top, htf_s_bot, -1, bar_index, false, false))
+
+    if array.size(htf_fvg_boxes) > 4
+        ZoneObj old_hz = array.pop(htf_fvg_boxes)
+        if not na(old_hz.bx)
+            box.delete(old_hz.bx)
+
+    if array.size(htf_fvg_boxes) > 0
+        for i = array.size(htf_fvg_boxes) - 1 to 0
+            ZoneObj hz = array.get(htf_fvg_boxes, i)
+            float h_rng = math.max(1e-10, hz.top - hz.bot)
+            float h_pen = hz.dir == 1 ? ((hz.top - math.min(open, close)) / h_rng) * 100.0 : ((math.max(open, close) - hz.bot) / h_rng) * 100.0
+            if bar_index > hz.start_bar + 1 and h_pen >= mitigation_pct
+                if not na(hz.bx)
+                    box.delete(hz.bx)
+                array.remove(htf_fvg_boxes, i)
+            else if not na(hz.bx)
+                box.set_right(hz.bx, bar_index + 10)
+
+// Продление и очистка Order Blocks
     if array.size(ob_list) > 0
         for i = array.size(ob_list) - 1 to 0
             ZoneObj ob = array.get(ob_list, i)
@@ -563,7 +620,7 @@ bias_col(int b) => b == 1 ? #00e676 : b == -1 ? #ff5252 : color.gray
 
 var table tbl = table.new(position.top_right, 7, 3, bgcolor=color.new(#131722, 15), border_color=color.new(#2a2e39, 0), border_width=1)
 if barstate.islast and show_bias_tbl
-    table.cell(tbl, 0, 0, "MTF Bias & Setup", text_color=color.white, bgcolor=color.new(#2a2e39, 0), text_size=size.small)
+    table.cell(tbl, 0, 0, "MTF Bias & Setup [HTF: " + fmt_tf_label(htf_tf) + "]", text_color=color.white, bgcolor=color.new(#2a2e39, 0), text_size=size.small)
     table.merge_cells(tbl, 0, 0, 6, 0)
 
     table.cell(tbl, 0, 1, "ТФ Bias", text_color=color.silver, text_size=size.small)
