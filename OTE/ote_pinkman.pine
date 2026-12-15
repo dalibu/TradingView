@@ -37,6 +37,8 @@ show_fractals = input.bool(true, "Показывать фракталы (точ�
 show_fractal_lbl = input.bool(true, "Подписи (HH/HL/LH/LL)", inline="frac", group=grp_vis)
 show_bos = input.bool(true, "Показывать линии BoS", group=grp_vis)
 show_fib = input.bool(true, "Показывать сетку Фибоначчи и OTE", group=grp_vis)
+show_fib_05 = input.bool(true, "Показывать линию Equilibrium (0.5)", group=grp_vis)
+show_pd_zones = input.bool(true, "Закрашивать зоны Premium и Discount", group=grp_vis)
 show_setup = input.bool(true, "Показывать лимитный ордер (Entry/SL/TP)", group=grp_vis)
 show_bias_tbl = input.bool(true, "Показывать таблицу Bias MTF", group=grp_vis)
 zones_lookback = input.int(150, "Глубина отображения зон (свечей)", minval=20, maxval=1000, group=grp_vis)
@@ -49,14 +51,22 @@ grp_sty = "5. Стили и цвета (Структура и OTE)"
 col_bull_str = input.color(#00e676, "Цвет бычьей структуры (HH/HL/BoS)", inline="c_str", group=grp_sty)
 col_bear_str = input.color(#ff5252, "Цвет медвежьей структуры (LH/LL/BoS)", inline="c_str", group=grp_sty)
 col_ote_prem = input.color(#ff9800, "Цвет зоны Premium OTE (Short)", inline="c_prem", group=grp_sty)
-transp_prem  = input.int(92, "Прозрачность %", minval=50, maxval=99, inline="c_prem", group=grp_sty)
+transp_prem  = input.int(92, "Прозрачность %", minval=0, maxval=100, inline="c_prem", group=grp_sty)
 col_ote_disc = input.color(#00bcd4, "Цвет зоны Discount OTE (Long)", inline="c_disc", group=grp_sty)
-transp_disc  = input.int(92, "Прозрачность %", minval=50, maxval=99, inline="c_disc", group=grp_sty)
+transp_disc  = input.int(92, "Прозрачность %", minval=0, maxval=100, inline="c_disc", group=grp_sty)
 col_ote_line = input.color(#ffeb3b, "Линия входа OTE (0.705)", inline="l_trg", group=grp_sty)
 w_ote_line   = input.int(2, "Толщина", minval=1, maxval=4, inline="l_trg", group=grp_sty)
 st_ote_line  = input.string("Solid", "Стиль", options=["Solid", "Dashed", "Dotted"], inline="l_trg", group=grp_sty)
 w_ote_bounds = input.int(1, "Толщина границ OTE (0.618/0.786)", minval=1, maxval=4, inline="l_bnd", group=grp_sty)
 st_ote_bound = input.string("Dashed", "Стиль", options=["Solid", "Dashed", "Dotted"], inline="l_bnd", group=grp_sty)
+col_eq_line  = input.color(color.gray, "Линия Equilibrium (0.5)", inline="l_eq", group=grp_sty)
+w_eq_line    = input.int(1, "Толщина", minval=1, maxval=4, inline="l_eq", group=grp_sty)
+st_eq_line   = input.string("Dotted", "Стиль", options=["Solid", "Dashed", "Dotted"], inline="l_eq", group=grp_sty)
+col_pd_prem  = input.color(#ff5252, "Фон зоны Premium (выше 0.5)", inline="pd_p", group=grp_sty)
+transp_pd_p  = input.int(95, "Прозрачность %", minval=0, maxval=100, inline="pd_p", group=grp_sty)
+col_pd_disc  = input.color(#00e676, "Фон зоны Discount (ниже 0.5)", inline="pd_d", group=grp_sty)
+transp_pd_d  = input.int(95, "Прозрачность %", minval=0, maxval=100, inline="pd_d", group=grp_sty)
+
 
 
 get_line_style(string s) =>
@@ -433,15 +443,15 @@ if barstate.islast and array.size(swing_history) > 0
                 break
 
 var line l0 = na, var line l1 = na, var line l05 = na, var line lmin = na, var line ltrg = na, var line lmax = na
-var label lb0 = na, var label lb1 = na, var label lbmin = na, var label lbtrg = na, var label lbmax = na, var label lb_sl = na
-var box ote_bx = na, var line l_sl = na
+var label lb0 = na, var label lb1 = na, var label lb05 = na, var label lbmin = na, var label lbtrg = na, var label lbmax = na, var label lb_sl = na
+var box ote_bx = na, var box prem_bx = na, var box disc_bx = na, var line l_sl = na
 var line l_tp1 = na, var line l_tp2 = na, var line l_tp3 = na
 var label lb_tp1 = na, var label lb_tp2 = na, var label lb_tp3 = na
 
 if barstate.islast and not na(selected_sw)
     line.delete(l0), line.delete(l1), line.delete(l05), line.delete(lmin), line.delete(ltrg), line.delete(lmax)
-    label.delete(lb0), label.delete(lb1), label.delete(lbmin), label.delete(lbtrg), label.delete(lbmax), label.delete(lb_sl)
-    box.delete(ote_bx), line.delete(l_sl)
+    label.delete(lb0), label.delete(lb1), label.delete(lb05), label.delete(lbmin), label.delete(lbtrg), label.delete(lbmax), label.delete(lb_sl)
+    box.delete(ote_bx), box.delete(prem_bx), box.delete(disc_bx), line.delete(l_sl)
     line.delete(l_tp1), line.delete(l_tp2), line.delete(l_tp3)
     label.delete(lb_tp1), label.delete(lb_tp2), label.delete(lb_tp3)
 
@@ -469,7 +479,15 @@ if barstate.islast and not na(selected_sw)
             lb1 := label.new(lx, p_1, "1", style=label.style_label_left, color=tr_bg, textcolor=color.gray, size=size.small)
         l0 := line.new(x1, p_0, x2, p_0, color=color.new(color.gray, 45))
         lb0 := label.new(lx, p_0, "0", style=label.style_label_left, color=tr_bg, textcolor=color.gray, size=size.small)
-        l05 := line.new(x1, p_05, x2, p_05, color=color.new(color.gray, 70), style=line.style_dotted)
+        _st_eq = get_line_style(st_eq_line)
+        if show_fib_05
+            l05 := line.new(x1, p_05, x2, p_05, color=col_eq_line, width=w_eq_line, style=_st_eq)
+            lb05 := label.new(lx, p_05, "0.5", style=label.style_label_left, color=tr_bg, textcolor=col_eq_line, size=size.small)
+        if show_pd_zones
+            float range_top = math.max(p_0, p_1)
+            float range_bot = math.min(p_0, p_1)
+            prem_bx := box.new(x1, range_top, x2, p_05, bgcolor=color.new(col_pd_prem, transp_pd_p), border_color=na)
+            disc_bx := box.new(x1, p_05, x2, range_bot, bgcolor=color.new(col_pd_disc, transp_pd_d), border_color=na)
         lmin := line.new(x1, p_min, x2, p_min, color=color.new(active_ote_col, 25), width=w_ote_bounds, style=_st_bnd)
         lbmin := label.new(lx, p_min, str.tostring(ote_min), style=label.style_label_left, color=tr_bg, textcolor=color.new(active_ote_col, 15), size=size.small)
         ltrg := line.new(x1, p_trg, x2, p_trg, color=col_ote_line, width=w_ote_line, style=_st_trg)
