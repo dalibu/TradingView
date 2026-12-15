@@ -146,27 +146,46 @@ detect_fvg() =>
     float bear_bot = bear_fvg ? high : na
     [bull_fvg, bull_top, bull_bot, bear_fvg, bear_top, bear_bot]
 
-[htf_trend, _, _, _, _, _, _, _, _, _, _] = request.security(syminfo.tickerid, htf_tf, get_structure_state(fractal_len), lookahead=barmerge.lookahead_off)
-[htf_bull_fvg, htf_b_top, htf_b_bot, htf_bear_fvg, htf_s_top, htf_s_bot] = request.security(syminfo.tickerid, htf_tf, detect_fvg(), lookahead=barmerge.lookahead_off)
+get_htf_data(len) =>
+    [tr, _, _, _, _, _, _, _, _, _, _] = get_structure_state(len)
+    [bf, bt, bb, sf, st, sb] = detect_fvg()
+    [tr, bf, bt, bb, sf, st, sb]
 
-bool is_le_15m = timeframe.in_seconds() <= timeframe.in_seconds("15")
-int bias_15m = is_le_15m ? request.security(syminfo.tickerid, "15", get_bias_only(fractal_len), lookahead=barmerge.lookahead_off) : 0
-int bias_1h  = request.security(syminfo.tickerid, "60", get_bias_only(fractal_len), lookahead=barmerge.lookahead_off)
-int bias_4h  = request.security(syminfo.tickerid, "240", get_bias_only(fractal_len), lookahead=barmerge.lookahead_off)
-int bias_1d  = request.security(syminfo.tickerid, "D", get_bias_only(fractal_len), lookahead=barmerge.lookahead_off)
-int bias_1w  = request.security(syminfo.tickerid, "W", get_bias_only(fractal_len), lookahead=barmerge.lookahead_off)
+[htf_trend, htf_bull_fvg, htf_b_top, htf_b_bot, htf_bear_fvg, htf_s_top, htf_s_bot] = request.security(syminfo.tickerid, htf_tf, get_htf_data(fractal_len), lookahead=barmerge.lookahead_off)
+
+// Безопасный расчёт 15m Bias: на ТФ <= 15m стандартно, на 1H/4H через lower_tf только на последних 200 барах
+int tf_sec = timeframe.in_seconds()
+bool is_le_15m = tf_sec <= timeframe.in_seconds("15")
+bool is_ltf_supported = tf_sec > timeframe.in_seconds("15") and tf_sec <= timeframe.in_seconds("240")
+
+int bias_15m_std = is_le_15m ? request.security(syminfo.tickerid, "15", get_bias_only(fractal_len), lookahead=barmerge.lookahead_off) : 0
+array<int> arr_15m = is_ltf_supported and (last_bar_index - bar_index <= 200) ? request.security_lower_tf(syminfo.tickerid, "15", get_bias_only(fractal_len)) : array.new<int>()
+
+var int bias_15m_ltf = 0
+if is_ltf_supported and array.size(arr_15m) > 0
+    int last_b = array.get(arr_15m, array.size(arr_15m) - 1)
+    if last_b != 0
+        bias_15m_ltf := last_b
+
+bool has_15m_data = is_le_15m or is_ltf_supported
+int bias_15m = is_le_15m ? bias_15m_std : bias_15m_ltf
+
+int bias_1h = request.security(syminfo.tickerid, "60", get_bias_only(fractal_len), lookahead=barmerge.lookahead_off)
+int bias_4h = request.security(syminfo.tickerid, "240", get_bias_only(fractal_len), lookahead=barmerge.lookahead_off)
+int bias_1d = request.security(syminfo.tickerid, "D", get_bias_only(fractal_len), lookahead=barmerge.lookahead_off)
+int bias_1w = request.security(syminfo.tickerid, "W", get_bias_only(fractal_len), lookahead=barmerge.lookahead_off)
 
 [ltf_trend, ph, pl, last_ph, last_pl, prev_ph, prev_pl, last_ph_bar, last_pl_bar, bull_bos, bear_bos] = get_structure_state(fractal_len)
 [bull_fvg, b_top, b_bot, bear_fvg, s_top, s_bot] = detect_fvg()
 
 // Отрисовка фракталов HH / HL / LH / LL как на референсе
-if show_fractals and show_fractal_lbl and not na(ph)
+if show_fractals and show_fractal_lbl and (last_bar_index - bar_index <= 500) and not na(ph)
     bool is_hh = na(prev_ph) or ph > prev_ph
     string lbl_txt = is_hh ? "HH" : "LH"
     color lbl_col = is_hh ? col_bull_str : col_bear_str
     label.new(bar_index - fractal_len, ph, lbl_txt, style=label.style_label_down, color=color.new(color.black, 100), textcolor=lbl_col, size=size.tiny)
 
-if show_fractals and show_fractal_lbl and not na(pl)
+if show_fractals and show_fractal_lbl and (last_bar_index - bar_index <= 500) and not na(pl)
     bool is_hl = na(prev_pl) or pl > prev_pl
     string lbl_txt = is_hl ? "HL" : "LL"
     color lbl_col = is_hl ? col_bull_str : col_bear_str
@@ -177,7 +196,7 @@ plotchar(show_fractals and not na(ph) ? ph : na, title="Fractal High Dot", char=
 plotchar(show_fractals and not na(pl) ? pl : na, title="Fractal Low Dot", char="•", location=location.absolute, color=na(prev_pl) or pl > prev_pl ? col_bull_str : col_bear_str, size=size.tiny, offset=-fractal_len)
 
 // Отрисовка линий BoS (пунктирная линия со стрелкой перед свечой пробоя)
-if show_bos and bull_bos and not na(last_ph_bar)
+if show_bos and (last_bar_index - bar_index <= 500) and bull_bos and not na(last_ph_bar)
     int end_x = math.max(last_ph_bar + 1, bar_index - 1)
     int arr_start = math.max(last_ph_bar, end_x - 1)
     if arr_start > last_ph_bar
@@ -186,7 +205,7 @@ if show_bos and bull_bos and not na(last_ph_bar)
     int mid_bar = math.round((last_ph_bar + end_x) / 2)
     label.new(mid_bar, last_ph, "BoS", style=label.style_label_down, color=color.new(color.black, 100), textcolor=col_bull_str, size=size.tiny)
 
-if show_bos and bear_bos and not na(last_pl_bar)
+if show_bos and (last_bar_index - bar_index <= 500) and bear_bos and not na(last_pl_bar)
     int end_x = math.max(last_pl_bar + 1, bar_index - 1)
     int arr_start = math.max(last_pl_bar, end_x - 1)
     if arr_start > last_pl_bar
@@ -546,7 +565,7 @@ if barstate.islast and show_bias_tbl
     table.merge_cells(tbl, 0, 0, 6, 0)
 
     table.cell(tbl, 0, 1, "ТФ Bias", text_color=color.silver, text_size=size.small)
-    table.cell(tbl, 1, 1, is_le_15m ? "15m " + bias_str(bias_15m) : "15m N/A", text_color=is_le_15m ? bias_col(bias_15m) : color.gray, text_size=size.small)
+    table.cell(tbl, 1, 1, has_15m_data ? "15m " + bias_str(bias_15m) : "15m N/A", text_color=has_15m_data ? bias_col(bias_15m) : color.gray, text_size=size.small)
     table.cell(tbl, 2, 1, "1H " + bias_str(bias_1h), text_color=bias_col(bias_1h), text_size=size.small)
     table.cell(tbl, 3, 1, "4H " + bias_str(bias_4h), text_color=bias_col(bias_4h), text_size=size.small)
     table.cell(tbl, 4, 1, "1D " + bias_str(bias_1d), text_color=bias_col(bias_1d), text_size=size.small)
