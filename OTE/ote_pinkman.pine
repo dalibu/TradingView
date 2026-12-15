@@ -33,6 +33,7 @@ mitigation_pct  = input.float(50.0, "Перекрытие зоны телом с
 eq_atr_tol      = input.float(0.40, "Допуск равенства EQH / EQL (в ATR)", minval=0.05, maxval=1.5, step=0.05, group=grp_str)
 
 grp_ote = "3. Зона OTE и Риск-менеджмент"
+enable_ote_calc   = input.bool(true, "Включить анализ и расчёт сетапа OTE", group=grp_ote)
 ote_min           = input.float(0.618, "Начало зоны OTE", step=0.01, group=grp_ote)
 ote_target        = input.float(0.705, "Точка входа OTE", step=0.005, group=grp_ote)
 ote_max           = input.float(0.786, "Конец зоны OTE", step=0.01, group=grp_ote)
@@ -755,7 +756,7 @@ bool raw_htf_aligned = (ltf_trend != 0 and ltf_trend == htf_trend)
 bool raw_sweep_ok    = false
 bool raw_fvg_ok      = false
 
-if barstate.islast and array.size(swing_history) > 0
+if enable_ote_calc and barstate.islast and array.size(swing_history) > 0
     int limit = math.min(array.size(swing_history) - 1, max_swings - 1)
     for i = 0 to limit
         SwingObj sw = array.get(swing_history, i)
@@ -815,7 +816,7 @@ if barstate.islast and array.size(swing_history) > 0
 
 eval_sw := not na(selected_sw) ? selected_sw : (array.size(swing_history) > 0 ? array.get(swing_history, 0) : na)
 
-if barstate.islast and not na(eval_sw)
+if enable_ote_calc and barstate.islast and not na(eval_sw)
     float _sr = eval_sw.hi - eval_sw.lo
     float _sp_min = eval_sw.dir == -1 ? eval_sw.lo + _sr * ote_min : eval_sw.hi - _sr * ote_min
     float _sp_max = eval_sw.dir == -1 ? eval_sw.lo + _sr * ote_max : eval_sw.hi - _sr * ote_max
@@ -850,7 +851,7 @@ var box ote_bx = na, var box prem_bx = na, var box disc_bx = na, var line l_sl =
 var line l_tp1 = na, var line l_tp2 = na, var line l_tp3 = na
 var label lb_tp1 = na, var label lb_tp2 = na, var label lb_tp3 = na
 
-if barstate.islast and not na(selected_sw)
+if enable_ote_calc and barstate.islast and not na(selected_sw)
     line.delete(l0), line.delete(l1), line.delete(l05), line.delete(lmin), line.delete(ltrg), line.delete(lmax)
     label.delete(lb0), label.delete(lb1), label.delete(lb05), label.delete(lbmin), label.delete(lbtrg), label.delete(lbmax), label.delete(lb_sl)
     box.delete(ote_bx), box.delete(prem_bx), box.delete(disc_bx), line.delete(l_sl)
@@ -936,29 +937,32 @@ if barstate.islast and show_bias_tbl
     table.cell(tbl, 3, 1, "4H " + bias_str(bias_4h), text_color=bias_col(bias_4h), text_size=size.small)
     table.cell(tbl, 4, 1, "1D " + bias_str(bias_1d), text_color=bias_col(bias_1d), text_size=size.small)
     table.cell(tbl, 5, 1, "W " + bias_str(bias_1w), text_color=bias_col(bias_1w), text_size=size.small)
-    table.cell(tbl, 6, 1, "OTE " + str.tostring(ote_target), text_color=color.yellow, text_size=size.small)
+    if enable_ote_calc
+        table.cell(tbl, 6, 1, "OTE " + str.tostring(ote_target), text_color=color.yellow, text_size=size.small)
+        bool any_sweep_req = req_liq_sweep or req_idm_sweep
+        string htf_b_txt = not req_htf_bias ? "HTF —" : (raw_htf_aligned ? "HTF ✔" : "HTF ✖")
+        color htf_b_col  = not req_htf_bias ? color.gray : (raw_htf_aligned ? #00e676 : #ff5252)
+        string bos_txt   = has_any_bos ? "BOS ✔" : "BOS ✖"
+        color bos_col    = has_any_bos ? #00e676 : #ff5252
+        string sweep_txt = not any_sweep_req ? "Sweep —" : (raw_sweep_ok ? "Sweep ✔" : "Sweep ✖")
+        color sweep_col  = not any_sweep_req ? color.gray : (raw_sweep_ok ? #00e676 : #ff5252)
+        string fvg_txt   = raw_fvg_ok ? "FVG ✔" : "FVG ✖"
+        color fvg_col    = raw_fvg_ok ? #00e676 : #ff5252
 
-    bool any_sweep_req = req_liq_sweep or req_idm_sweep
-    string htf_b_txt = not req_htf_bias ? "HTF —" : (raw_htf_aligned ? "HTF ✔" : "HTF ✖")
-    color htf_b_col  = not req_htf_bias ? color.gray : (raw_htf_aligned ? #00e676 : #ff5252)
-    string bos_txt   = has_any_bos ? "BOS ✔" : "BOS ✖"
-    color bos_col    = has_any_bos ? #00e676 : #ff5252
-    string sweep_txt = not any_sweep_req ? "Sweep —" : (raw_sweep_ok ? "Sweep ✔" : "Sweep ✖")
-    color sweep_col  = not any_sweep_req ? color.gray : (raw_sweep_ok ? #00e676 : #ff5252)
-    string fvg_txt   = raw_fvg_ok ? "FVG ✔" : "FVG ✖"
-    color fvg_col    = raw_fvg_ok ? #00e676 : #ff5252
-
-    table.cell(tbl, 0, 2, "Факторы", text_color=color.silver, text_size=size.small)
-    table.cell(tbl, 1, 2, htf_b_txt, text_color=htf_b_col, text_size=size.small)
-    table.cell(tbl, 2, 2, bos_txt, text_color=bos_col, text_size=size.small)
-    table.cell(tbl, 3, 2, sweep_txt, text_color=sweep_col, text_size=size.small)
-    table.cell(tbl, 4, 2, fvg_txt, text_color=fvg_col, text_size=size.small)
-    table.cell(tbl, 5, 2, found_valid ? "VALID ✔" : "WAIT ✖", text_color=found_valid ? #00e676 : #ff5252, text_size=size.small)
-    table.merge_cells(tbl, 5, 2, 6, 2)
+        table.cell(tbl, 0, 2, "Факторы", text_color=color.silver, text_size=size.small)
+        table.cell(tbl, 1, 2, htf_b_txt, text_color=htf_b_col, text_size=size.small)
+        table.cell(tbl, 2, 2, bos_txt, text_color=bos_col, text_size=size.small)
+        table.cell(tbl, 3, 2, sweep_txt, text_color=sweep_col, text_size=size.small)
+        table.cell(tbl, 4, 2, fvg_txt, text_color=fvg_col, text_size=size.small)
+        table.cell(tbl, 5, 2, found_valid ? "VALID ✔" : "WAIT ✖", text_color=found_valid ? #00e676 : #ff5252, text_size=size.small)
+        table.merge_cells(tbl, 5, 2, 6, 2)
+    else
+        table.cell(tbl, 6, 1, "", bgcolor=color.new(color.black, 100), text_size=size.small)
+        table.clear(tbl, 0, 2, 6, 2)
 
 var table dbg_tbl = table.new(position.bottom_right, 2, 6, bgcolor=color.new(#131722, 10), border_color=color.new(#2a2e39, 0), border_width=1)
 if barstate.islast
-    if show_debug_tbl
+    if enable_ote_calc and show_debug_tbl
         table.cell(dbg_tbl, 0, 0, "DEBUG: Диагностика свинга и OTE", text_color=color.aqua, bgcolor=color.new(#1e222d, 0), text_size=size.tiny)
         table.merge_cells(dbg_tbl, 0, 0, 1, 0)
         string sw_mode = found_valid ? "VALID" : (not na(selected_sw) ? "FALLBACK" : "HISTORY[0]")
@@ -1002,7 +1006,7 @@ if barstate.islast
     label.delete(dbg_ote_lbl)
     line.delete(dbg_l1), line.delete(dbg_l0)
     label.delete(dbg_lb1), label.delete(dbg_lb0)
-    if show_debug_tbl and not na(eval_sw) and na(selected_sw)
+    if enable_ote_calc and show_debug_tbl and not na(eval_sw) and na(selected_sw)
         float _dr = eval_sw.hi - eval_sw.lo
         float _dp0 = eval_sw.dir == -1 ? eval_sw.lo : eval_sw.hi
         float _dp1 = eval_sw.dir == -1 ? eval_sw.hi : eval_sw.lo
