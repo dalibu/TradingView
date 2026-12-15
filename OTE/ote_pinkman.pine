@@ -44,24 +44,46 @@ show_all_fvg       = input.bool(true, "FVG", inline="fvg_vis", group=grp_vis)
 show_mitigated_fvg = input.bool(false, "перекрытые (Mitigated)", inline="fvg_vis", group=grp_vis)
 show_ifvg          = input.bool(true, "IFVG (инверсия FVG)", group=grp_vis)
 show_ob            = input.bool(true, "Order Blocks (OB)", group=grp_vis)
+show_poi_mid       = input.bool(true, "Средние линии зон POI (50%)", group=grp_vis)
 
-grp_sty = "5. Стили и цвета (прозрачность внутри палитры)"
-col_bull_str  = input.color(#00e676, "Структура (Bull / Bear)", inline="c_str", group=grp_sty)
+grp_sty = "5. Стили: Структура и Сетка OTE"
+col_bull_str  = input.color(#00e676, "Структура: Bull / Bear", inline="c_str", group=grp_sty)
 col_bear_str  = input.color(#ff5252, "", inline="c_str", group=grp_sty)
-col_ote_prem  = input.color(color.new(#ff9800, 92), "Зона OTE (Premium / Discount)", inline="c_ote", group=grp_sty)
-col_ote_disc  = input.color(color.new(#00bcd4, 92), "", inline="c_ote", group=grp_sty)
-col_ote_line  = input.color(#ffeb3b, "Линия входа OTE (0.705)", inline="l_trg", group=grp_sty)
-w_ote_line    = input.int(2, "", minval=1, maxval=4, inline="l_trg", group=grp_sty)
-st_ote_line   = input.string("Solid", "", options=["Solid", "Dashed", "Dotted"], inline="l_trg", group=grp_sty)
-w_ote_bounds  = input.int(1, "Границы OTE (0.618/0.786)", minval=1, maxval=4, inline="l_bnd", group=grp_sty)
-st_ote_bound  = input.string("Dashed", "", options=["Solid", "Dashed", "Dotted"], inline="l_bnd", group=grp_sty)
+show_pd_zones = input.bool(true, "Фон: Premium / Discount", inline="pd_z", group=grp_sty)
+col_pd_prem   = input.color(color.new(#ff5252, 95), "", inline="pd_z", group=grp_sty)
+col_pd_disc   = input.color(color.new(#00e676, 95), "", inline="pd_z", group=grp_sty)
 show_fib_05   = input.bool(true, "Equilibrium (0.5)", inline="l_eq", group=grp_sty)
 col_eq_line   = input.color(color.gray, "", inline="l_eq", group=grp_sty)
 w_eq_line     = input.int(1, "", minval=1, maxval=4, inline="l_eq", group=grp_sty)
 st_eq_line    = input.string("Dotted", "", options=["Solid", "Dashed", "Dotted"], inline="l_eq", group=grp_sty)
-show_pd_zones = input.bool(true, "Фон Premium / Discount", inline="pd_z", group=grp_sty)
-col_pd_prem   = input.color(color.new(#ff5252, 95), "", inline="pd_z", group=grp_sty)
-col_pd_disc   = input.color(color.new(#00e676, 95), "", inline="pd_z", group=grp_sty)
+col_ote_prem  = input.color(color.new(#ff9800, 92), "Зона OTE: Premium / Discount", inline="c_ote", group=grp_sty)
+col_ote_disc  = input.color(color.new(#00bcd4, 92), "", inline="c_ote", group=grp_sty)
+col_ote_line  = input.color(#ffeb3b, "Вход OTE (0.705)", inline="l_trg", group=grp_sty)
+w_ote_line    = input.int(2, "", minval=1, maxval=4, inline="l_trg", group=grp_sty)
+st_ote_line   = input.string("Solid", "", options=["Solid", "Dashed", "Dotted"], inline="l_trg", group=grp_sty)
+w_ote_bounds  = input.int(1, "Границы OTE: Толщ. / Стиль", minval=1, maxval=4, inline="l_bnd", group=grp_sty)
+st_ote_bound  = input.string("Dashed", "", options=["Solid", "Dashed", "Dotted"], inline="l_bnd", group=grp_sty)
+
+grp_poi_sty = "6. Стили: Зоны POI (FVG / IFVG / OB)"
+col_fvg_bull_bg  = input.color(color.new(#2962ff, 88), "FVG Bull: Фон / Рамка", inline="s_fvgb", group=grp_poi_sty)
+col_fvg_bull_brd = input.color(color.new(#2962ff, 65), "", inline="s_fvgb", group=grp_poi_sty)
+col_fvg_bear_bg  = input.color(color.new(#ff5252, 88), "FVG Bear: Фон / Рамка", inline="s_fvgs", group=grp_poi_sty)
+col_fvg_bear_brd = input.color(color.new(#ff5252, 65), "", inline="s_fvgs", group=grp_poi_sty)
+w_fvg_brd        = input.int(1, "FVG: Толщина рамки", minval=0, maxval=4, group=grp_poi_sty)
+col_mit_bull_bg  = input.color(color.new(#2962ff, 95), "Mitigated FVG: Bull / Bear", inline="s_mit", group=grp_poi_sty)
+col_mit_bear_bg  = input.color(color.new(#ff5252, 95), "", inline="s_mit", group=grp_poi_sty)
+col_mit_brd      = input.color(color.new(color.gray, 80), "Mitigated: Рамка / Толщ.", inline="s_mitb", group=grp_poi_sty)
+w_mit_brd        = input.int(1, "", minval=0, maxval=4, inline="s_mitb", group=grp_poi_sty)
+col_ifvg_bg      = input.color(color.new(#ab47bc, 88), "IFVG: Фон / Рамка / Толщ.", inline="s_ifvg", group=grp_poi_sty)
+col_ifvg_brd     = input.color(color.new(#ab47bc, 60), "", inline="s_ifvg", group=grp_poi_sty)
+w_ifvg_brd       = input.int(1, "", minval=0, maxval=4, inline="s_ifvg", group=grp_poi_sty)
+col_ob_bull_bg   = input.color(color.new(#00bfa5, 88), "OB Bull: Фон / Рамка", inline="s_obb", group=grp_poi_sty)
+col_ob_bull_brd  = input.color(color.new(#00bfa5, 65), "", inline="s_obb", group=grp_poi_sty)
+col_ob_bear_bg   = input.color(color.new(#ffa726, 88), "OB Bear: Фон / Рамка", inline="s_obs", group=grp_poi_sty)
+col_ob_bear_brd  = input.color(color.new(#ffa726, 65), "", inline="s_obs", group=grp_poi_sty)
+w_ob_brd         = input.int(1, "OB: Толщина рамки", minval=0, maxval=4, group=grp_poi_sty)
+w_poi_mid        = input.int(1, "Средняя линия POI: Толщ. / Стиль", minval=1, maxval=4, inline="s_pmid", group=grp_poi_sty)
+st_poi_mid       = input.string("Dotted", "", options=["Solid", "Dashed", "Dotted"], inline="s_pmid", group=grp_poi_sty)
 
 get_line_style(string s) =>
     s == "Dashed" ? line.style_dashed : s == "Dotted" ? line.style_dotted : line.style_solid
@@ -261,10 +283,10 @@ if bull_fvg or bear_fvg
     float t = bull_fvg ? b_top : s_top
     float b = bull_fvg ? b_bot : s_bot
     float m = (t + b) / 2
-    color c_bg  = d == 1 ? color.new(#2962ff, 88) : color.new(#ff5252, 88)
-    color c_brd = d == 1 ? color.new(#2962ff, 65) : color.new(#ff5252, 65)
-    box new_bx = show_all_fvg ? box.new(bar_index - 2, t, bar_index, b, bgcolor=c_bg, border_color=c_brd, border_width=1) : na
-    line new_ln = show_all_fvg ? line.new(bar_index - 2, m, bar_index, m, color=c_brd, style=line.style_dotted, width=1) : na
+    color c_bg  = d == 1 ? col_fvg_bull_bg : col_fvg_bear_bg
+    color c_brd = d == 1 ? col_fvg_bull_brd : col_fvg_bear_brd
+    box new_bx = show_all_fvg ? box.new(bar_index - 2, t, bar_index, b, bgcolor=c_bg, border_color=w_fvg_brd > 0 ? c_brd : na, border_width=math.max(1, w_fvg_brd)) : na
+    line new_ln = (show_all_fvg and show_poi_mid) ? line.new(bar_index - 2, m, bar_index, m, color=c_brd, style=get_line_style(st_poi_mid), width=w_poi_mid) : na
     array.push(fvg_list, ZoneObj.new(new_bx, new_ln, t, b, d, bar_index - 2, false, false))
 
 // Обновление, инверсия в IFVG и очистка FVG по глубине свечей
@@ -302,12 +324,13 @@ if array.size(fvg_list) > 0
             if show_ifvg
                 if na(z.bx)
                     float m = (z.top + z.bot) / 2
-                    z.bx := box.new(z.start_bar, z.top, bar_index, z.bot, bgcolor=color.new(#ab47bc, 88), border_color=color.new(#ab47bc, 60))
-                    z.mid := line.new(z.start_bar, m, bar_index, m, color=color.new(#ab47bc, 50), style=line.style_dotted)
+                    z.bx := box.new(z.start_bar, z.top, bar_index, z.bot, bgcolor=col_ifvg_bg, border_color=w_ifvg_brd > 0 ? col_ifvg_brd : na, border_width=math.max(1, w_ifvg_brd))
+                    z.mid := show_poi_mid ? line.new(z.start_bar, m, bar_index, m, color=col_ifvg_brd, style=get_line_style(st_poi_mid), width=w_poi_mid) : na
                 else
-                    box.set_bgcolor(z.bx, color.new(#ab47bc, 88))
-                    box.set_border_color(z.bx, color.new(#ab47bc, 60))
-                    line.set_color(z.mid, color.new(#ab47bc, 50))
+                    box.set_bgcolor(z.bx, col_ifvg_bg)
+                    box.set_border_color(z.bx, w_ifvg_brd > 0 ? col_ifvg_brd : na)
+                    box.set_border_width(z.bx, math.max(1, w_ifvg_brd))
+                    line.set_color(z.mid, col_ifvg_brd)
             else
                 if not na(z.bx)
                     box.delete(z.bx)
@@ -321,15 +344,16 @@ if array.size(fvg_list) > 0
             if pen_pct >= mitigation_pct
                 if not z.is_ifvg and show_mitigated_fvg and show_all_fvg
                     z.is_mitigated := true
-                    color c_mit = z.dir == 1 ? #2962ff : #ff5252
+                    color c_mit_bg = z.dir == 1 ? col_mit_bull_bg : col_mit_bear_bg
                     if not na(z.bx)
                         box.set_right(z.bx, bar_index)
-                        box.set_bgcolor(z.bx, color.new(c_mit, 95))
-                        box.set_border_color(z.bx, color.new(c_mit, 80))
+                        box.set_bgcolor(z.bx, c_mit_bg)
+                        box.set_border_color(z.bx, w_mit_brd > 0 ? col_mit_brd : na)
+                        box.set_border_width(z.bx, math.max(1, w_mit_brd))
                         box.set_border_style(z.bx, line.style_dotted)
                     if not na(z.mid)
                         line.set_x2(z.mid, bar_index)
-                        line.set_color(z.mid, color.new(c_mit, 82))
+                        line.set_color(z.mid, col_mit_brd)
                     continue
                 else
                     if not na(z.bx)
@@ -358,10 +382,10 @@ if show_ob and (bull_bos or bear_bos)
             break
     if not na(ob_t)
         float ob_m = (ob_t + ob_b) / 2
-        color c_ob_bg  = ob_dir == 1 ? color.new(#00bfa5, 88) : color.new(#ffa726, 88)
-        color c_ob_brd = ob_dir == 1 ? color.new(#00bfa5, 65) : color.new(#ffa726, 65)
-        box b_ob = box.new(ob_x, ob_t, bar_index, ob_b, bgcolor=c_ob_bg, border_color=c_ob_brd, border_width=1)
-        line l_ob = line.new(ob_x, ob_m, bar_index, ob_m, color=c_ob_brd, style=line.style_dotted, width=1)
+        color c_ob_bg  = ob_dir == 1 ? col_ob_bull_bg : col_ob_bear_bg
+        color c_ob_brd = ob_dir == 1 ? col_ob_bull_brd : col_ob_bear_brd
+        box b_ob = box.new(ob_x, ob_t, bar_index, ob_b, bgcolor=c_ob_bg, border_color=w_ob_brd > 0 ? c_ob_brd : na, border_width=math.max(1, w_ob_brd))
+        line l_ob = show_poi_mid ? line.new(ob_x, ob_m, bar_index, ob_m, color=c_ob_brd, style=get_line_style(st_poi_mid), width=w_poi_mid) : na
         array.push(ob_list, ZoneObj.new(b_ob, l_ob, ob_t, ob_b, ob_dir, ob_x, false, false))
 
 // Продление и очистка Order Blocks
