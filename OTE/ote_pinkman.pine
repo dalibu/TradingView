@@ -5,7 +5,6 @@ grp_htf = "1. Старший таймфрейм (HTF)"
 auto_htf    = input.bool(true, "Авто-HTF (1m→5m, 3m→15m, 5m→1H, 15m→4H, 4H→1D, 1D→1W, 1W→1M)", group=grp_htf)
 manual_htf  = input.timeframe("240", "Ручной HTF (если авто-выбор выключен)", group=grp_htf)
 req_htf_bias = input.bool(true, "Учитывать совпадение направления (HTF Bias)", group=grp_htf)
-use_htf_fvg  = input.bool(false, "Учитывать FVG со старшего ТФ (в зоне OTE)", group=grp_htf)
 bias_fr_type = input.string("11 свечей (5+1+5)", "Фрактал для тренда (Bias)", options=["Как у структуры", "5 свечей (2+1+2)", "7 свечей (3+1+3)", "11 свечей (5+1+5)"], group=grp_htf)
 
 fmt_tf_label(string tf) =>
@@ -38,7 +37,6 @@ ote_min           = input.float(0.618, "Начало зоны OTE", step=0.01, g
 ote_target        = input.float(0.705, "Точка входа OTE", step=0.005, group=grp_ote)
 ote_max           = input.float(0.786, "Конец зоны OTE", step=0.01, group=grp_ote)
 allow_ifvg_in_ote = input.bool(false, "Использовать IFVG в зоне OTE", group=grp_ote)
-min_fvg_overlap   = input.float(50.0, "Мин. перекрытие FVG с зоной OTE (%)", minval=1.0, maxval=100.0, step=5.0, group=grp_ote)
 show_setup        = input.bool(true, "Показывать уровни ордера (SL и TP)", group=grp_ote)
 show_tp1          = input.bool(true, "TP1 (R)", inline="tp1", group=grp_ote)
 rr_tp1            = input.float(2.0, "", step=0.1, minval=0.5, inline="tp1", group=grp_ote)
@@ -65,6 +63,7 @@ show_mitigated_fvg = input.bool(false, "перекрытые (Mitigated)", inlin
 show_ifvg          = input.bool(true, "IFVG (инверсия FVG)", group=grp_vis)
 show_ob            = input.bool(true, "Order Blocks (OB)", group=grp_vis)
 show_poi_mid       = input.bool(true, "Средние линии зон POI", group=grp_vis)
+show_debug_tbl     = input.bool(false, "Debug-таблица (справа внизу)", group=grp_vis)
 
 grp_sty = "5. Стили: Структура и Сетка OTE"
 col_bull_str  = input.color(#b2b5be, "Структура: Bull / Bear", inline="c_str", group=grp_sty)
@@ -220,7 +219,7 @@ detect_fvg() =>
     [bull_fvg, bull_top, bull_bot, bear_fvg, bear_top, bear_bot]
 
 get_htf_data(len) =>
-    [tr, _, _, _, _, _, _, _, _, _, _] = get_structure_state(len)
+    int tr = get_bias_only(len)
     [bf, bt, bb, sf, st, sb] = detect_fvg()
     [tr, bf, bt, bb, sf, st, sb]
 
@@ -732,14 +731,29 @@ if in_active_window
                 line.set_x2(ob.mid, bar_index + 3)
 
 
+ote_touches_any_fvg(float ote_b, float ote_t) =>
+    bool hit = false
+    if array.size(fvg_list) > 0
+        for j = array.size(fvg_list) - 1 to 0
+            ZoneObj z = array.get(fvg_list, j)
+            if (allow_ifvg_in_ote or not z.is_ifvg) and z.bot <= ote_t and z.top >= ote_b
+                hit := true
+                break
+    if not hit and array.size(htf_fvg_boxes) > 0
+        for k = 0 to array.size(htf_fvg_boxes) - 1
+            ZoneObj hz = array.get(htf_fvg_boxes, k)
+            if hz.bot <= ote_t and hz.top >= ote_b
+                hit := true
+                break
+    hit
+
 SwingObj selected_sw = na
-bool found_valid = false
-float sel_fvg_t = na, float sel_fvg_b = na, int sel_fvg_x = na, string sel_poi_type = ""
-bool ltf_fvg_ok = false
+SwingObj eval_sw     = na
+bool found_valid     = false
 bool has_any_bos     = array.size(swing_history) > 0
 bool raw_htf_aligned = (ltf_trend != 0 and ltf_trend == htf_trend)
 bool raw_sweep_ok    = false
-bool raw_htf_fvg_ok  = false, bool htf_aligned = false
+bool raw_fvg_ok      = false
 
 if barstate.islast and array.size(swing_history) > 0
     int limit = math.min(array.size(swing_history) - 1, max_swings - 1)
@@ -752,21 +766,12 @@ if barstate.islast and array.size(swing_history) > 0
         float _p_max = sw.dir == -1 ? sw.lo + r * ote_max : sw.hi - r * ote_max
         float _ote_t = math.max(_p_min, _p_max), float _ote_b = math.min(_p_min, _p_max)
 
-        // Отбрасываем свинг, если цена уже провалилась за дальнюю границу OTE (0.786)
         bool price_past_ote = (sw.dir == 1 and close < _ote_b) or (sw.dir == -1 and close > _ote_t)
-        if skip_tested_ote and price_past_ote
+        bool range_expired  = i > 0 and ((sw.dir == 1 and high > sw.hi) or (sw.dir == -1 and low < sw.lo))
+        if (skip_tested_ote and price_past_ote) or range_expired
             continue
 
-        bool has_fvg = false
-        float ft = na, float fb = na, int fx = na
-        if array.size(fvg_list) > 0
-            for j = array.size(fvg_list) - 1 to 0
-                ZoneObj z = array.get(fvg_list, j)
-                if not z.is_mitigated and z.dir == sw.dir and (allow_ifvg_in_ote or not z.is_ifvg) and z.start_bar >= sw.start_bar and check_fvg_overlap(z.top, z.bot, _ote_t, _ote_b, min_fvg_overlap)
-                    has_fvg := true, ft := z.top, fb := z.bot, fx := z.start_bar, sel_poi_type := z.is_ifvg ? "IFVG" : "FVG"
-                    break
-
-        // Проверка внутреннего свипа (Inducement): был ли после конца импульса внутренний откат и его пробой в сторону OTE
+        bool has_fvg = ote_touches_any_fvg(_ote_b, _ote_t)
         bool idm_ok = not req_idm_sweep
         int bars_since_end = bar_index - sw.end_bar
         if req_idm_sweep and bars_since_end >= 3
@@ -789,21 +794,11 @@ if barstate.islast and array.size(swing_history) > 0
                         break
 
         bool sweep_all_ok = sw.swept and idm_ok
-        bool htf_ok = not use_htf_fvg or (sw.dir == -1 and not na(active_htf_bear_top) and active_htf_bear_bot <= _ote_t and active_htf_bear_top >= _ote_b) or (sw.dir == 1 and not na(active_htf_bull_top) and active_htf_bull_bot <= _ote_t and active_htf_bull_top >= _ote_b)
-        bool bias_match = (sw.dir == 1 and htf_trend == 1) or (sw.dir == -1 and htf_trend == -1)
-        bool trend_ok = not req_htf_bias or bias_match
+        bool bias_match   = (sw.dir == 1 and htf_trend == 1) or (sw.dir == -1 and htf_trend == -1)
+        bool trend_ok     = not req_htf_bias or bias_match
 
-        if i == 0
-            raw_htf_aligned := bias_match
-            raw_sweep_ok    := sweep_all_ok
-            ltf_fvg_ok      := has_fvg
-            raw_htf_fvg_ok  := (sw.dir == -1 and not na(active_htf_bear_top) and active_htf_bear_bot <= _ote_t and active_htf_bear_top >= _ote_b) or (sw.dir == 1 and not na(active_htf_bull_top) and active_htf_bull_bot <= _ote_t and active_htf_bull_top >= _ote_b)
-
-        if sweep_all_ok and has_fvg and htf_ok and trend_ok
-            selected_sw := sw, found_valid := true, ltf_fvg_ok := true, htf_aligned := true
-            raw_htf_aligned := bias_match, raw_sweep_ok := true
-            raw_htf_fvg_ok  := (sw.dir == -1 and not na(active_htf_bear_top) and active_htf_bear_bot <= _ote_t and active_htf_bear_top >= _ote_b) or (sw.dir == 1 and not na(active_htf_bull_top) and active_htf_bull_bot <= _ote_t and active_htf_bull_top >= _ote_b)
-            sel_fvg_t := ft, sel_fvg_b := fb, sel_fvg_x := fx
+        if sweep_all_ok and has_fvg and trend_ok
+            selected_sw := sw, found_valid := true
             break
 
     if not found_valid and show_fallback_fib
@@ -813,17 +808,41 @@ if barstate.islast and array.size(swing_history) > 0
             float _f_min = sw.dir == -1 ? sw.lo + r * ote_min : sw.hi - r * ote_min
             float _f_max = sw.dir == -1 ? sw.lo + r * ote_max : sw.hi - r * ote_max
             bool _f_past = skip_tested_ote and ((sw.dir == 1 and close < math.min(_f_min, _f_max)) or (sw.dir == -1 and close > math.max(_f_min, _f_max)))
-            if not sw.invalidated and not _f_past and (bar_index - sw.end_bar <= max_swing_age) and r > 0 and r <= atr_val * max_atr_mult
+            bool _f_exp  = i > 0 and ((sw.dir == 1 and high > sw.hi) or (sw.dir == -1 and low < sw.lo))
+            if not sw.invalidated and not _f_past and not _f_exp and (bar_index - sw.end_bar <= max_swing_age) and r > 0 and r <= atr_val * max_atr_mult
                 selected_sw := sw
-                htf_aligned := (sw.dir == 1 and htf_trend == 1) or (sw.dir == -1 and htf_trend == -1)
-                float _ot = math.max(_f_min, _f_max), float _ob = math.min(_f_min, _f_max)
-                if array.size(fvg_list) > 0
-                    for j = array.size(fvg_list) - 1 to 0
-                        ZoneObj z = array.get(fvg_list, j)
-                        if not z.is_mitigated and z.dir == sw.dir and (allow_ifvg_in_ote or not z.is_ifvg) and z.start_bar >= sw.start_bar and check_fvg_overlap(z.top, z.bot, _ot, _ob, min_fvg_overlap)
-                            ltf_fvg_ok := true
-                            break
                 break
+
+eval_sw := not na(selected_sw) ? selected_sw : (array.size(swing_history) > 0 ? array.get(swing_history, 0) : na)
+
+if barstate.islast and not na(eval_sw)
+    float _sr = eval_sw.hi - eval_sw.lo
+    float _sp_min = eval_sw.dir == -1 ? eval_sw.lo + _sr * ote_min : eval_sw.hi - _sr * ote_min
+    float _sp_max = eval_sw.dir == -1 ? eval_sw.lo + _sr * ote_max : eval_sw.hi - _sr * ote_max
+    float _sote_t = math.max(_sp_min, _sp_max), float _sote_b = math.min(_sp_min, _sp_max)
+    raw_fvg_ok      := ote_touches_any_fvg(_sote_b, _sote_t)
+    raw_htf_aligned := (eval_sw.dir == 1 and htf_trend == 1) or (eval_sw.dir == -1 and htf_trend == -1)
+    bool _s_idm = not req_idm_sweep
+    int _s_bse = bar_index - eval_sw.end_bar
+    if req_idm_sweep and _s_bse >= 3
+        int _s_cl = math.min(60, _s_bse)
+        if eval_sw.dir == -1
+            float _s_ih = na
+            for m = _s_cl - 1 to 1
+                if high[m] > high[m + 1] and high[m] >= high[m - 1] and high[m] < _sote_t
+                    _s_ih := high[m]
+                if not na(_s_ih) and high[m - 1] > _s_ih
+                    _s_idm := true
+                    break
+        else
+            float _s_il = na
+            for m = _s_cl - 1 to 1
+                if low[m] < low[m + 1] and low[m] <= low[m - 1] and low[m] > _sote_b
+                    _s_il := low[m]
+                if not na(_s_il) and low[m - 1] < _s_il
+                    _s_idm := true
+                    break
+    raw_sweep_ok := eval_sw.swept and _s_idm
 
 var line l0 = na, var line l1 = na, var line l05 = na, var line lmin = na, var line ltrg = na, var line lmax = na
 var label lb0 = na, var label lb1 = na, var label lb05 = na, var label lbmin = na, var label lbtrg = na, var label lbmax = na, var label lb_sl = na
@@ -920,26 +939,54 @@ if barstate.islast and show_bias_tbl
     table.cell(tbl, 6, 1, "OTE " + str.tostring(ote_target), text_color=color.yellow, text_size=size.small)
 
     bool any_sweep_req = req_liq_sweep or req_idm_sweep
-
     string htf_b_txt = not req_htf_bias ? "HTF —" : (raw_htf_aligned ? "HTF ✔" : "HTF ✖")
     color htf_b_col  = not req_htf_bias ? color.gray : (raw_htf_aligned ? #00e676 : #ff5252)
-
     string bos_txt   = has_any_bos ? "BOS ✔" : "BOS ✖"
     color bos_col    = has_any_bos ? #00e676 : #ff5252
-
     string sweep_txt = not any_sweep_req ? "Sweep —" : (raw_sweep_ok ? "Sweep ✔" : "Sweep ✖")
     color sweep_col  = not any_sweep_req ? color.gray : (raw_sweep_ok ? #00e676 : #ff5252)
-
-    string fvg_txt   = ltf_fvg_ok ? "FVG ✔" : "FVG ✖"
-    color fvg_col    = ltf_fvg_ok ? #00e676 : #ff5252
-
-    string hfvg_txt  = not use_htf_fvg ? "HTF FVG —" : (raw_htf_fvg_ok ? "HTF FVG ✔" : "HTF FVG ✖")
-    color hfvg_col   = not use_htf_fvg ? color.gray : (raw_htf_fvg_ok ? #00e676 : #ff5252)
+    string fvg_txt   = raw_fvg_ok ? "FVG ✔" : "FVG ✖"
+    color fvg_col    = raw_fvg_ok ? #00e676 : #ff5252
 
     table.cell(tbl, 0, 2, "Факторы", text_color=color.silver, text_size=size.small)
     table.cell(tbl, 1, 2, htf_b_txt, text_color=htf_b_col, text_size=size.small)
     table.cell(tbl, 2, 2, bos_txt, text_color=bos_col, text_size=size.small)
     table.cell(tbl, 3, 2, sweep_txt, text_color=sweep_col, text_size=size.small)
     table.cell(tbl, 4, 2, fvg_txt, text_color=fvg_col, text_size=size.small)
-    table.cell(tbl, 5, 2, hfvg_txt, text_color=hfvg_col, text_size=size.small)
-    table.cell(tbl, 6, 2, found_valid ? "VALID ✔" : "WAIT ✖", text_color=found_valid ? #00e676 : #ff5252, text_size=size.small)
+    table.cell(tbl, 5, 2, found_valid ? "VALID ✔" : "WAIT ✖", text_color=found_valid ? #00e676 : #ff5252, text_size=size.small)
+    table.merge_cells(tbl, 5, 2, 6, 2)
+
+var table dbg_tbl = table.new(position.bottom_right, 2, 6, bgcolor=color.new(#131722, 10), border_color=color.new(#2a2e39, 0), border_width=1)
+if barstate.islast
+    if show_debug_tbl
+        table.cell(dbg_tbl, 0, 0, "DEBUG: Диагностика свинга и OTE", text_color=color.aqua, bgcolor=color.new(#1e222d, 0), text_size=size.tiny)
+        table.merge_cells(dbg_tbl, 0, 0, 1, 0)
+        string sw_mode = found_valid ? "VALID" : (not na(selected_sw) ? "FALLBACK" : "HISTORY[0]")
+        string sw_info = na(eval_sw) ? "Нет свингов" : (eval_sw.dir == 1 ? "LONG" : "SHORT") + " (" + sw_mode + "), возраст: " + str.tostring(bar_index - eval_sw.end_bar) + " бар."
+        table.cell(dbg_tbl, 0, 1, "Свинг:", text_color=color.silver, text_size=size.tiny)
+        table.cell(dbg_tbl, 1, 1, sw_info, text_color=color.white, text_size=size.tiny)
+        string p10_info = na(eval_sw) ? "—" : "1 = " + str.tostring(eval_sw.dir == -1 ? eval_sw.hi : eval_sw.lo, format.mintick) + " | 0 = " + str.tostring(eval_sw.dir == -1 ? eval_sw.lo : eval_sw.hi, format.mintick)
+        table.cell(dbg_tbl, 0, 2, "Экстремумы:", text_color=color.silver, text_size=size.tiny)
+        table.cell(dbg_tbl, 1, 2, p10_info, text_color=color.yellow, text_size=size.tiny)
+        string ote_info = "—"
+        if not na(eval_sw)
+            float _dr = eval_sw.hi - eval_sw.lo
+            float _dmin = eval_sw.dir == -1 ? eval_sw.lo + _dr * ote_min : eval_sw.hi - _dr * ote_min
+            float _dtrg = eval_sw.dir == -1 ? eval_sw.lo + _dr * ote_target : eval_sw.hi - _dr * ote_target
+            float _dmax = eval_sw.dir == -1 ? eval_sw.lo + _dr * ote_max : eval_sw.hi - _dr * ote_max
+            ote_info := str.tostring(_dmin, format.mintick) + " .. [" + str.tostring(_dtrg, format.mintick) + "] .. " + str.tostring(_dmax, format.mintick)
+        table.cell(dbg_tbl, 0, 3, "Зона OTE:", text_color=color.silver, text_size=size.tiny)
+        table.cell(dbg_tbl, 1, 3, ote_info, text_color=#00e676, text_size=size.tiny)
+        string fvg_cnt_info = "LTF: " + str.tostring(array.size(fvg_list)) + " шт. | HTF (" + fmt_tf_label(htf_tf) + "): " + str.tostring(array.size(htf_fvg_boxes)) + " шт."
+        if array.size(htf_fvg_boxes) > 0
+            ZoneObj top_hz = array.get(htf_fvg_boxes, 0)
+            fvg_cnt_info += " [" + str.tostring(top_hz.bot, format.mintick) + ".." + str.tostring(top_hz.top, format.mintick) + "]"
+        table.cell(dbg_tbl, 0, 4, "Пул FVG:", text_color=color.silver, text_size=size.tiny)
+        table.cell(dbg_tbl, 1, 4, fvg_cnt_info, text_color=color.white, text_size=size.tiny)
+        string blk_reason = found_valid ? "Все условия выполнены ✔" : ""
+        if not found_valid
+            blk_reason := na(eval_sw) ? "Нет свинга" : (req_htf_bias and not raw_htf_aligned ? "HTF ✖; " : "") + ((req_liq_sweep or req_idm_sweep) and not raw_sweep_ok ? "Sweep ✖; " : "") + (not raw_fvg_ok ? "FVG в OTE ✖" : "")
+        table.cell(dbg_tbl, 0, 5, "Статус:", text_color=color.silver, text_size=size.tiny)
+        table.cell(dbg_tbl, 1, 5, blk_reason, text_color=found_valid ? #00e676 : #ff5252, text_size=size.tiny)
+    else
+        table.clear(dbg_tbl, 0, 0, 1, 5)
