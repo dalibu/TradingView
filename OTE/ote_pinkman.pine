@@ -29,7 +29,7 @@ max_swings      = input.int(5, "Глубина поиска свингов на�
 max_atr_mult    = input.float(15.0, "Макс. ширина диапазона (в ATR)", minval=3.0, step=1.0, group=grp_str)
 max_swing_age   = input.int(100, "Макс. возраст импульса (свечей)", minval=20, maxval=500, group=grp_str)
 skip_tested_ote = input.bool(true, "Пропускать свинги, где цена уже зашла за OTE", group=grp_str)
-mitigation_pct  = input.float(50.0, "Перекрытие зоны телом свечи для отключения (%)", minval=1.0, maxval=100.0, step=5.0, group=grp_str)
+mitigation_pct  = input.float(100.0, "Перекрытие зоны телом свечи для отключения (%)", minval=1.0, maxval=100.0, step=5.0, group=grp_str)
 eq_atr_tol      = input.float(0.40, "Допуск равенства EQH / EQL (в ATR)", minval=0.05, maxval=1.5, step=0.05, group=grp_str)
 
 grp_ote = "3. Зона OTE и Риск-менеджмент"
