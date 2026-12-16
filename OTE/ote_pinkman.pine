@@ -474,7 +474,7 @@ if in_active_window
             int mid_eq = math.round((match_x + p_x) / 2)
             float mid_y = (match_y + ph) / 2
             line el = line.new(match_x, match_y, p_x, ph, color=col_eqh_line, width=w_eqhl_line, style=_st_eqhl)
-            label elb = label.new(mid_eq, mid_y, "EQH", style=label.style_label_down, color=color.new(color.black, 100), textcolor=col_eqh_line, size=size.small)
+            label elb = label.new(mid_eq, mid_y, "EQH", style=label.style_label_down, color=color.new(color.black, 100), textcolor=col_eqh_line, size=size.tiny)
             array.unshift(eq_list, EqObj.new(el, elb, match_y, 1, p_x))
         else if show_liq
             line l = line.new(p_x, ph, bar_index + 5, ph, color=col_bsl_line, width=w_liq_line, style=_st_liq)
@@ -515,7 +515,7 @@ if in_active_window
             int mid_eq = math.round((match_x + p_x) / 2)
             float mid_y = (match_y + pl) / 2
             line el = line.new(match_x, match_y, p_x, pl, color=col_eql_line, width=w_eqhl_line, style=_st_eqhl)
-            label elb = label.new(mid_eq, mid_y, "EQL", style=label.style_label_down, color=color.new(color.black, 100), textcolor=col_eql_line, size=size.small)
+            label elb = label.new(mid_eq, mid_y, "EQL", style=label.style_label_down, color=color.new(color.black, 100), textcolor=col_eql_line, size=size.tiny)
             array.unshift(eq_list, EqObj.new(el, elb, match_y, -1, p_x))
         else if show_liq
             line l = line.new(p_x, pl, bar_index + 5, pl, color=col_ssl_line, width=w_liq_line, style=_st_liq)
