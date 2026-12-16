@@ -391,12 +391,23 @@ if in_active_window
                 ob_t := high[k], ob_b := low[k], ob_x := bar_index - k
                 break
         if not na(ob_t)
+            if array.size(ob_list) > 0
+                for idx = array.size(ob_list) - 1 to 0
+                    ZoneObj ex_ob = array.get(ob_list, idx)
+                    if ex_ob.dir == ob_dir and (ex_ob.start_bar == ob_x or (ob_b <= ex_ob.top and ob_t >= ex_ob.bot))
+                        box.delete(ex_ob.bx)
+                        line.delete(ex_ob.mid)
+                        array.remove(ob_list, idx)
             float ob_m = (ob_t + ob_b) / 2
             color c_ob_bg  = ob_dir == 1 ? col_ob_bull_bg : col_ob_bear_bg
             color c_ob_brd = ob_dir == 1 ? col_ob_bull_brd : col_ob_bear_brd
             box b_ob = box.new(ob_x, ob_t, bar_index, ob_b, bgcolor=c_ob_bg, border_color=w_ob_brd > 0 ? c_ob_brd : na, border_width=math.max(1, w_ob_brd))
             line l_ob = show_poi_mid ? line.new(ob_x, ob_m, bar_index, ob_m, color=c_ob_brd, style=get_line_style(st_poi_mid), width=w_poi_mid) : na
             array.push(ob_list, ZoneObj.new(b_ob, l_ob, ob_t, ob_b, ob_dir, ob_x, false, false))
+            if array.size(ob_list) > 4
+                ZoneObj oldest_ob = array.shift(ob_list)
+                box.delete(oldest_ob.bx)
+                line.delete(oldest_ob.mid)
 
     
 // Отрисовка актуальных FVG старшего таймфрейма (макс. 4 зоны для экономии ресурсов)
@@ -608,7 +619,7 @@ if in_active_window
             ZoneObj ob = array.get(ob_list, i)
             float ob_h = math.max(1e-10, ob.top - ob.bot)
             float ob_pen = ob.dir == 1 ? ((ob.top - math.min(open, close)) / ob_h) * 100.0 : ((math.max(open, close) - ob.bot) / ob_h) * 100.0
-            bool broken = bar_index > ob.start_bar + 1 and ob_pen >= mitigation_pct
+            bool broken = bar_index > ob.start_bar and ob_pen >= mitigation_pct
             if bar_index - ob.start_bar > zones_lookback or broken
                 box.delete(ob.bx)
                 line.delete(ob.mid)
