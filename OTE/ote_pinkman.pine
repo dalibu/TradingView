@@ -1,10 +1,12 @@
+// This Pine Script® code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+// © artishock
+
 //@version=6
-indicator("SMC OTE + FVG + Structure [Pinkman Pro]", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500)
+indicator("SMC Structure + Liquidity + POI (by Pinkman & Max)", shorttitle="[ArtiShock] SMC (Pinkman & Max)", overlay=true, max_boxes_count=500, max_lines_count=500, max_labels_count=500)
 
 grp_htf = "1. Старший таймфрейм (HTF)"
 auto_htf    = input.bool(true, "Авто-HTF (1m→5m, 3m→15m, 5m→1H, 15m→4H, 4H→1D, 1D→1W, 1W→1M)", group=grp_htf)
 manual_htf  = input.timeframe("240", "Ручной HTF (если авто-выбор выключен)", group=grp_htf)
-req_htf_bias = input.bool(true, "Учитывать совпадение направления (HTF Bias)", group=grp_htf)
 bias_fr_type = input.string("11 свечей (5+1+5)", "Фрактал для тренда (Bias)", options=["Как у структуры", "5 свечей (2+1+2)", "7 свечей (3+1+3)", "11 свечей (5+1+5)"], group=grp_htf)
 
 fmt_tf_label(string tf) =>
@@ -17,34 +19,12 @@ get_auto_htf() =>
 string htf_tf = auto_htf ? get_auto_htf() : manual_htf
 
 grp_str = "2. Структура и Ликвидность"
+strict_bos_body = input.bool(true, "Слом структуры (BoS) только закрытием тела", group=grp_str)
 fractal_type    = input.string("5 свечей (2+1+2)", "Тип фрактала структуры", options=["3 свечи (1+1+1)", "5 свечей (2+1+2)", "7 свечей (3+1+3)", "11 свечей (5+1+5)"], group=grp_str)
 int fractal_len = fractal_type == "3 свечи (1+1+1)" ? 1 : fractal_type == "5 свечей (2+1+2)" ? 2 : fractal_type == "7 свечей (3+1+3)" ? 3 : 5
 int bias_len = bias_fr_type == "Как у структуры" ? fractal_len : bias_fr_type == "5 свечей (2+1+2)" ? 2 : bias_fr_type == "7 свечей (3+1+3)" ? 3 : 5
-end_type        = input.string("5 свечей (2 справа)", "Фиксация конца импульса", options=["3 свечи (1 справа)", "5 свечей (2 справа)"], group=grp_str)
-int end_fractal_len = end_type == "3 свечи (1 справа)" ? 1 : 2
-strict_bos_body = input.bool(true, "BoS только направленным телом свечи", group=grp_str)
-req_liq_sweep   = input.bool(false, "Требовать внешний Sweep (в начале импульса)", group=grp_str)
-req_idm_sweep   = input.bool(false, "Требовать внутренний Sweep (Inducement перед OTE)", group=grp_str)
-max_swings      = input.int(5, "Глубина поиска свингов назад", minval=1, maxval=20, group=grp_str)
-max_atr_mult    = input.float(15.0, "Макс. ширина диапазона (в ATR)", minval=3.0, step=1.0, group=grp_str)
-max_swing_age   = input.int(100, "Макс. возраст импульса (свечей)", minval=20, maxval=500, group=grp_str)
-skip_tested_ote = input.bool(true, "Пропускать свинги, где цена уже зашла за OTE", group=grp_str)
 mitigation_pct  = input.float(100.0, "Перекрытие зоны телом свечи для отключения (%)", minval=1.0, maxval=100.0, step=5.0, group=grp_str)
 eq_atr_tol      = input.float(0.40, "Допуск равенства EQH / EQL (в ATR)", minval=0.05, maxval=1.5, step=0.05, group=grp_str)
-
-grp_ote = "3. Зона OTE и Риск-менеджмент"
-enable_ote_calc   = input.bool(true, "Включить анализ и расчёт сетапа OTE", group=grp_ote)
-ote_min           = input.float(0.618, "Начало зоны OTE", step=0.01, group=grp_ote)
-ote_target        = input.float(0.705, "Точка входа OTE", step=0.005, group=grp_ote)
-ote_max           = input.float(0.786, "Конец зоны OTE", step=0.01, group=grp_ote)
-allow_ifvg_in_ote = input.bool(false, "Использовать IFVG в зоне OTE", group=grp_ote)
-show_setup        = input.bool(true, "Показывать уровни ордера (SL и TP)", group=grp_ote)
-show_tp1          = input.bool(true, "TP1 (R)", inline="tp1", group=grp_ote)
-rr_tp1            = input.float(2.0, "", step=0.1, minval=0.5, inline="tp1", group=grp_ote)
-show_tp2          = input.bool(true, "TP2 (R)", inline="tp2", group=grp_ote)
-rr_tp2            = input.float(2.5, "", step=0.1, minval=0.5, inline="tp2", group=grp_ote)
-show_tp3          = input.bool(true, "TP3 (R)", inline="tp3", group=grp_ote)
-rr_tp3            = input.float(3.0, "", step=0.1, minval=0.5, inline="tp3", group=grp_ote)
 
 grp_vis = "4. Визуализация и Элементы"
 show_bias_tbl      = input.bool(true, "Таблица MTF Bias", inline="tbl_p", group=grp_vis)
@@ -55,8 +35,6 @@ show_bos           = input.bool(true, "Линии BoS", group=grp_vis)
 show_liq           = input.bool(true, "SSL / BSL", inline="liq_v", group=grp_vis)
 show_eq_hl         = input.bool(true, "EQL / EQH", inline="liq_v", group=grp_vis)
 show_swept_liq     = input.bool(false, "Оставлять снятую ликвидность (Swept)", group=grp_vis)
-show_fib           = input.bool(true, "Сетка Фибоначчи и зона OTE", inline="fib", group=grp_vis)
-show_fallback_fib  = input.bool(false, "и без активного сетапа", inline="fib", group=grp_vis)
 zones_lookback     = input.int(150, "Глубина отображения зон (свечей)", minval=20, maxval=1000, group=grp_vis)
 show_htf_fvg_box   = input.bool(true, "Показывать FVG старшего ТФ (HTF)", group=grp_vis)
 show_all_fvg       = input.bool(true, "FVG", inline="fvg_vis", group=grp_vis)
@@ -64,26 +42,10 @@ show_mitigated_fvg = input.bool(false, "перекрытые (Mitigated)", inlin
 show_ifvg          = input.bool(true, "IFVG (инверсия FVG)", group=grp_vis)
 show_ob            = input.bool(true, "Order Blocks (OB)", group=grp_vis)
 show_poi_mid       = input.bool(true, "Средние линии зон POI", group=grp_vis)
-show_debug_tbl     = input.bool(false, "Debug-таблица (справа внизу)", group=grp_vis)
 
 grp_sty = "5. Стили: Структура и Сетка OTE"
 col_bull_str  = input.color(#b2b5be, "Структура: Bull / Bear", inline="c_str", group=grp_sty)
 col_bear_str  = input.color(#b2b5be, "", inline="c_str", group=grp_sty)
-show_pd_zones = input.bool(true, "Фон: Premium / Discount", inline="pd_z", group=grp_sty)
-col_pd_prem   = input.color(color.new(#ff5252, 95), "", inline="pd_z", group=grp_sty)
-col_pd_disc   = input.color(color.new(#00e676, 95), "", inline="pd_z", group=grp_sty)
-show_fib_05   = input.bool(true, "Линия Equilibrium", inline="l_eq", group=grp_sty)
-col_eq_line   = input.color(color.gray, "", inline="l_eq", group=grp_sty)
-w_eq_line     = input.int(1, "", minval=1, maxval=4, inline="l_eq", group=grp_sty)
-st_eq_line    = input.string("Dotted", "", options=["Solid", "Dashed", "Dotted"], inline="l_eq", group=grp_sty)
-col_ote_prem  = input.color(color.new(#ff9800, 92), "Зона OTE: Premium / Discount", inline="c_ote", group=grp_sty)
-col_ote_disc  = input.color(color.new(#00bcd4, 92), "", inline="c_ote", group=grp_sty)
-col_ote_line  = input.color(#ffeb3b, "Линия входа OTE", inline="l_trg", group=grp_sty)
-w_ote_line    = input.int(1, "", minval=1, maxval=4, inline="l_trg", group=grp_sty)
-st_ote_line   = input.string("Solid", "", options=["Solid", "Dashed", "Dotted"], inline="l_trg", group=grp_sty)
-w_ote_bounds  = input.int(1, "Границы OTE: Толщ. / Стиль", minval=1, maxval=4, inline="l_bnd", group=grp_sty)
-st_ote_bound  = input.string("Dashed", "", options=["Solid", "Dashed", "Dotted"], inline="l_bnd", group=grp_sty)
-
 col_bsl_line  = input.color(#9598a1, "BSL / SSL: Цвета", inline="l_liq", group=grp_sty)
 col_ssl_line  = input.color(#9598a1, "", inline="l_liq", group=grp_sty)
 w_liq_line    = input.int(1, "", minval=1, maxval=4, inline="l_liq", group=grp_sty)
@@ -281,28 +243,7 @@ if htf_bull_fvg
 if htf_bear_fvg
     active_htf_bear_top := htf_s_top, active_htf_bear_bot := htf_s_bot
 
-type SwingObj
-    int dir
-    float hi
-    float lo
-    int start_bar
-    int bos_bar
-    int end_bar
-    bool swept
-    bool invalidated
-
-var array<SwingObj> swing_history = array.new<SwingObj>()
 float atr_val = ta.atr(14)
-float fast_ph = ta.pivothigh(high, fractal_len, end_fractal_len)
-float fast_pl = ta.pivotlow(low, fractal_len, end_fractal_len)
-var float impulse_high = na, var float impulse_low = na
-var int impulse_dir = 0, var int bos_bar = na, var int start_bar = na
-var bool liq_swept = false
-var bool bos_pending = false
-
-// Запоминаем последние подтверждённые фракталы и их бары
-var float conf_hi = na, var int conf_hi_bar = na, var float prev_conf_hi = na
-var float conf_lo = na, var int conf_lo_bar = na, var float prev_conf_lo = na
 
 type ZoneObj
     box bx
@@ -341,61 +282,6 @@ var array<EqObj> eq_list = array.new<EqObj>()
 
 bool in_active_window = (last_bar_index - bar_index) <= math.max(350, zones_lookback + 50)
 if in_active_window
-    if not na(fast_ph)
-        prev_conf_hi := conf_hi
-        conf_hi := fast_ph
-        conf_hi_bar := bar_index - end_fractal_len
-        // Если этот максимум выше предыдущего и начался от подтверждённого минимума — это новый бычий импульс [HL -> HH]
-        if not na(conf_lo) and not na(conf_lo_bar) and conf_lo_bar < conf_hi_bar and (na(prev_conf_hi) or conf_hi > prev_conf_hi)
-            int look_bars = math.min(50, bar_index - conf_lo_bar + 5)
-            float min_wick = ta.lowest(low, math.max(1, look_bars))
-            bool swept_prev = not na(prev_conf_lo) and min_wick < prev_conf_lo
-            bool swept_pool = false
-            if array.size(liq_list) > 0
-                for k = 0 to array.size(liq_list) - 1
-                    LiqObj lq = array.get(liq_list, k)
-                    if lq.dir == -1 and lq.swept and lq.start_bar <= conf_lo_bar
-                        swept_pool := true
-                        break
-            bool swp = not req_liq_sweep or swept_prev or swept_pool
-            array.unshift(swing_history, SwingObj.new(1, conf_hi, conf_lo, conf_lo_bar, conf_hi_bar, conf_hi_bar, swp, false))
-            impulse_dir := 1, impulse_high := conf_hi, impulse_low := conf_lo, start_bar := conf_lo_bar, bos_bar := conf_hi_bar, liq_swept := swp
-
-    if not na(fast_pl)
-        prev_conf_lo := conf_lo
-        conf_lo := fast_pl
-        conf_lo_bar := bar_index - end_fractal_len
-        // Если этот минимум ниже предыдущего и начался от подтверждённого максимума — это новый медвежий импульс [LH -> LL]
-        if not na(conf_hi) and not na(conf_hi_bar) and conf_hi_bar < conf_lo_bar and (na(prev_conf_lo) or conf_lo < prev_conf_lo)
-            int look_bars = math.min(50, bar_index - conf_hi_bar + 5)
-            float max_wick = ta.highest(high, math.max(1, look_bars))
-            bool swept_prev = not na(prev_conf_hi) and max_wick > prev_conf_hi
-            bool swept_pool = false
-            if array.size(liq_list) > 0
-                for k = 0 to array.size(liq_list) - 1
-                    LiqObj lq = array.get(liq_list, k)
-                    if lq.dir == 1 and lq.swept and lq.start_bar <= conf_hi_bar
-                        swept_pool := true
-                        break
-            bool swp = not req_liq_sweep or swept_prev or swept_pool
-            array.unshift(swing_history, SwingObj.new(-1, conf_hi, conf_lo, conf_hi_bar, conf_lo_bar, conf_lo_bar, swp, false))
-            impulse_dir := -1, impulse_high := conf_hi, impulse_low := conf_lo, start_bar := conf_hi_bar, bos_bar := conf_lo_bar, liq_swept := swp
-
-    if array.size(swing_history) > 25
-        array.pop(swing_history)
-
-    if array.size(swing_history) > 0
-        for i = 0 to array.size(swing_history) - 1
-            SwingObj sw = array.get(swing_history, i)
-            if not sw.invalidated
-                float r_sw = sw.hi - sw.lo
-                float trg_lvl = sw.dir == -1 ? sw.lo + r_sw * ote_target : sw.hi - r_sw * ote_target
-                // Свинг инвалидируется, если: 1) пробит SL (hi/lo) или 2) цена уже протестировала уровень 0.705 после завершения импульса
-                bool sl_hit = (sw.dir == -1 and high > sw.hi) or (sw.dir == 1 and low < sw.lo)
-                bool already_tested = bar_index > sw.end_bar + end_fractal_len and ((sw.dir == -1 and high >= trg_lvl) or (sw.dir == 1 and low <= trg_lvl))
-                if sl_hit or (skip_tested_ote and already_tested)
-                    sw.invalidated := true
-
     // ==========================================
     // ОТРИСОВКА FVG, IFVG И OB СО СРЕДНИМИ ЛИНИЯМИ
     // ==========================================
@@ -731,205 +617,15 @@ if in_active_window
                 box.set_right(ob.bx, bar_index + 3)
                 line.set_x2(ob.mid, bar_index + 3)
 
-
-ote_touches_any_fvg(float ote_b, float ote_t) =>
-    bool hit = false
-    if array.size(fvg_list) > 0
-        for j = array.size(fvg_list) - 1 to 0
-            ZoneObj z = array.get(fvg_list, j)
-            if (allow_ifvg_in_ote or not z.is_ifvg) and z.bot <= ote_t and z.top >= ote_b
-                hit := true
-                break
-    if not hit and array.size(htf_fvg_boxes) > 0
-        for k = 0 to array.size(htf_fvg_boxes) - 1
-            ZoneObj hz = array.get(htf_fvg_boxes, k)
-            if hz.bot <= ote_t and hz.top >= ote_b
-                hit := true
-                break
-    hit
-
-SwingObj selected_sw = na
-SwingObj eval_sw     = na
-bool found_valid     = false
-bool has_any_bos     = array.size(swing_history) > 0
-bool raw_htf_aligned = (ltf_trend != 0 and ltf_trend == htf_trend)
-bool raw_sweep_ok    = false
-bool raw_fvg_ok      = false
-
-if enable_ote_calc and barstate.islast and array.size(swing_history) > 0
-    int limit = math.min(array.size(swing_history) - 1, max_swings - 1)
-    for i = 0 to limit
-        SwingObj sw = array.get(swing_history, i)
-        float r = sw.hi - sw.lo
-        if sw.invalidated or (bar_index - sw.end_bar > max_swing_age) or r <= 0 or r > atr_val * max_atr_mult
-            continue
-        float _p_min = sw.dir == -1 ? sw.lo + r * ote_min : sw.hi - r * ote_min
-        float _p_max = sw.dir == -1 ? sw.lo + r * ote_max : sw.hi - r * ote_max
-        float _ote_t = math.max(_p_min, _p_max), float _ote_b = math.min(_p_min, _p_max)
-
-        bool price_past_ote = (sw.dir == 1 and close < _ote_b) or (sw.dir == -1 and close > _ote_t)
-        bool range_expired  = i > 0 and ((sw.dir == 1 and high > sw.hi) or (sw.dir == -1 and low < sw.lo))
-        if (skip_tested_ote and price_past_ote) or range_expired
-            continue
-
-        bool has_fvg = ote_touches_any_fvg(_ote_b, _ote_t)
-        bool idm_ok = not req_idm_sweep
-        int bars_since_end = bar_index - sw.end_bar
-        if req_idm_sweep and bars_since_end >= 3
-            int check_len = math.min(60, bars_since_end)
-            if sw.dir == -1
-                float idm_hi = na
-                for m = check_len - 1 to 1
-                    if high[m] > high[m + 1] and high[m] >= high[m - 1] and high[m] < _ote_t
-                        idm_hi := high[m]
-                    if not na(idm_hi) and high[m - 1] > idm_hi
-                        idm_ok := true
-                        break
-            else
-                float idm_lo = na
-                for m = check_len - 1 to 1
-                    if low[m] < low[m + 1] and low[m] <= low[m - 1] and low[m] > _ote_b
-                        idm_lo := low[m]
-                    if not na(idm_lo) and low[m - 1] < idm_lo
-                        idm_ok := true
-                        break
-
-        bool sweep_all_ok = sw.swept and idm_ok
-        bool bias_match   = (sw.dir == 1 and htf_trend == 1) or (sw.dir == -1 and htf_trend == -1)
-        bool trend_ok     = not req_htf_bias or bias_match
-
-        if sweep_all_ok and has_fvg and trend_ok
-            selected_sw := sw, found_valid := true
-            break
-
-    if not found_valid and show_fallback_fib
-        for i = 0 to limit
-            SwingObj sw = array.get(swing_history, i)
-            float r = sw.hi - sw.lo
-            float _f_min = sw.dir == -1 ? sw.lo + r * ote_min : sw.hi - r * ote_min
-            float _f_max = sw.dir == -1 ? sw.lo + r * ote_max : sw.hi - r * ote_max
-            bool _f_past = skip_tested_ote and ((sw.dir == 1 and close < math.min(_f_min, _f_max)) or (sw.dir == -1 and close > math.max(_f_min, _f_max)))
-            bool _f_exp  = i > 0 and ((sw.dir == 1 and high > sw.hi) or (sw.dir == -1 and low < sw.lo))
-            if not sw.invalidated and not _f_past and not _f_exp and (bar_index - sw.end_bar <= max_swing_age) and r > 0 and r <= atr_val * max_atr_mult
-                selected_sw := sw
-                break
-
-eval_sw := not na(selected_sw) ? selected_sw : (array.size(swing_history) > 0 ? array.get(swing_history, 0) : na)
-
-if enable_ote_calc and barstate.islast and not na(eval_sw)
-    float _sr = eval_sw.hi - eval_sw.lo
-    float _sp_min = eval_sw.dir == -1 ? eval_sw.lo + _sr * ote_min : eval_sw.hi - _sr * ote_min
-    float _sp_max = eval_sw.dir == -1 ? eval_sw.lo + _sr * ote_max : eval_sw.hi - _sr * ote_max
-    float _sote_t = math.max(_sp_min, _sp_max), float _sote_b = math.min(_sp_min, _sp_max)
-    raw_fvg_ok      := ote_touches_any_fvg(_sote_b, _sote_t)
-    raw_htf_aligned := (eval_sw.dir == 1 and htf_trend == 1) or (eval_sw.dir == -1 and htf_trend == -1)
-    bool _s_idm = not req_idm_sweep
-    int _s_bse = bar_index - eval_sw.end_bar
-    if req_idm_sweep and _s_bse >= 3
-        int _s_cl = math.min(60, _s_bse)
-        if eval_sw.dir == -1
-            float _s_ih = na
-            for m = _s_cl - 1 to 1
-                if high[m] > high[m + 1] and high[m] >= high[m - 1] and high[m] < _sote_t
-                    _s_ih := high[m]
-                if not na(_s_ih) and high[m - 1] > _s_ih
-                    _s_idm := true
-                    break
-        else
-            float _s_il = na
-            for m = _s_cl - 1 to 1
-                if low[m] < low[m + 1] and low[m] <= low[m - 1] and low[m] > _sote_b
-                    _s_il := low[m]
-                if not na(_s_il) and low[m - 1] < _s_il
-                    _s_idm := true
-                    break
-    raw_sweep_ok := eval_sw.swept and _s_idm
-
-var line l0 = na, var line l1 = na, var line l05 = na, var line lmin = na, var line ltrg = na, var line lmax = na
-var label lb0 = na, var label lb1 = na, var label lb05 = na, var label lbmin = na, var label lbtrg = na, var label lbmax = na, var label lb_sl = na
-var box ote_bx = na, var box prem_bx = na, var box disc_bx = na, var line l_sl = na
-var line l_tp1 = na, var line l_tp2 = na, var line l_tp3 = na
-var label lb_tp1 = na, var label lb_tp2 = na, var label lb_tp3 = na
-
-if enable_ote_calc and barstate.islast and not na(selected_sw)
-    line.delete(l0), line.delete(l1), line.delete(l05), line.delete(lmin), line.delete(ltrg), line.delete(lmax)
-    label.delete(lb0), label.delete(lb1), label.delete(lb05), label.delete(lbmin), label.delete(lbtrg), label.delete(lbmax), label.delete(lb_sl)
-    box.delete(ote_bx), box.delete(prem_bx), box.delete(disc_bx), line.delete(l_sl)
-    line.delete(l_tp1), line.delete(l_tp2), line.delete(l_tp3)
-    label.delete(lb_tp1), label.delete(lb_tp2), label.delete(lb_tp3)
-
-    float rng = selected_sw.hi - selected_sw.lo
-    float p_0   = selected_sw.dir == -1 ? selected_sw.lo : selected_sw.hi
-    float p_1   = selected_sw.dir == -1 ? selected_sw.hi : selected_sw.lo
-    float p_05  = selected_sw.dir == -1 ? selected_sw.lo + rng * 0.5 : selected_sw.hi - rng * 0.5
-    float p_min = selected_sw.dir == -1 ? selected_sw.lo + rng * ote_min : selected_sw.hi - rng * ote_min
-    float p_trg = selected_sw.dir == -1 ? selected_sw.lo + rng * ote_target : selected_sw.hi - rng * ote_target
-    float p_max = selected_sw.dir == -1 ? selected_sw.lo + rng * ote_max : selected_sw.hi - rng * ote_max
-    float ote_top = math.max(p_min, p_max), float ote_bot = math.min(p_min, p_max)
-    int x1 = selected_sw.start_bar, int x2 = bar_index + 25
-
-    color active_ote_col = selected_sw.dir == -1 ? col_ote_prem : col_ote_disc
-    _st_trg   = get_line_style(st_ote_line)
-    _st_bnd   = get_line_style(st_ote_bound)
-
-    color tr_bg = color.new(color.black, 100)
-    int lx = x2
-
-    _st_eq = get_line_style(st_eq_line)
-    if show_fib_05
-        l05 := line.new(x1, p_05, x2, p_05, color=col_eq_line, width=w_eq_line, style=_st_eq)
-        lb05 := label.new(lx, p_05, "0.5", style=label.style_label_left, color=tr_bg, textcolor=col_eq_line, size=size.small)
-    if show_pd_zones
-        float range_top = math.max(p_0, p_1)
-        float range_bot = math.min(p_0, p_1)
-        prem_bx := box.new(x1, range_top, x2, p_05, bgcolor=col_pd_prem, border_color=na)
-        disc_bx := box.new(x1, p_05, x2, range_bot, bgcolor=col_pd_disc, border_color=na)
-
-    if show_fib
-        l1 := line.new(x1, p_1, x2, p_1, color=color.new(color.gray, 45))
-        if not (found_valid and show_setup)
-            lb1 := label.new(lx, p_1, "1", style=label.style_label_left, color=tr_bg, textcolor=color.gray, size=size.small)
-        l0 := line.new(x1, p_0, x2, p_0, color=color.new(color.gray, 45))
-        lb0 := label.new(lx, p_0, "0", style=label.style_label_left, color=tr_bg, textcolor=color.gray, size=size.small)
-        lmin := line.new(x1, p_min, x2, p_min, color=color.new(active_ote_col, 25), width=w_ote_bounds, style=_st_bnd)
-        lbmin := label.new(lx, p_min, str.tostring(ote_min), style=label.style_label_left, color=tr_bg, textcolor=color.new(active_ote_col, 15), size=size.small)
-        ltrg := line.new(x1, p_trg, x2, p_trg, color=col_ote_line, width=w_ote_line, style=_st_trg)
-        lbtrg := label.new(lx, p_trg, str.tostring(ote_target), style=label.style_label_left, color=tr_bg, textcolor=col_ote_line, size=size.small)
-        lmax := line.new(x1, p_max, x2, p_max, color=color.new(active_ote_col, 25), width=w_ote_bounds, style=_st_bnd)
-        lbmax := label.new(lx, p_max, str.tostring(ote_max), style=label.style_label_left, color=tr_bg, textcolor=color.new(active_ote_col, 15), size=size.small)
-        ote_bx := box.new(selected_sw.bos_bar, ote_top, x2, ote_bot, bgcolor=active_ote_col, border_color=na)
-
-    if found_valid and show_setup
-        float risk = math.abs(p_1 - p_trg)
-        int dir_mult = selected_sw.dir == -1 ? -1 : 1
-
-        l_sl := line.new(selected_sw.end_bar, p_1, x2, p_1, color=color.red, width=1, style=line.style_dashed)
-        lb_sl := label.new(lx, p_1, "SL", style=label.style_label_left, color=tr_bg, textcolor=color.red, size=size.small)
-
-        if show_tp1
-            float tp1_p = p_trg + dir_mult * risk * rr_tp1
-            l_tp1 := line.new(selected_sw.end_bar, tp1_p, x2, tp1_p, color=color.new(#00e676, 40), width=1, style=line.style_dashed)
-            lb_tp1 := label.new(lx, tp1_p, "TP1 (" + str.tostring(rr_tp1) + "R)", style=label.style_label_left, color=tr_bg, textcolor=color.new(#00e676, 20), size=size.small)
-
-        if show_tp2
-            float tp2_p = p_trg + dir_mult * risk * rr_tp2
-            l_tp2 := line.new(selected_sw.end_bar, tp2_p, x2, tp2_p, color=color.new(#00e676, 10), width=1, style=line.style_dashed)
-            lb_tp2 := label.new(lx, tp2_p, "TP2 (" + str.tostring(rr_tp2) + "R)", style=label.style_label_left, color=tr_bg, textcolor=#00e676, size=size.small)
-
-        if show_tp3
-            float tp3_p = p_trg + dir_mult * risk * rr_tp3
-            l_tp3 := line.new(selected_sw.end_bar, tp3_p, x2, tp3_p, color=color.new(#00bfa5, 10), width=1, style=line.style_dashed)
-            lb_tp3 := label.new(lx, tp3_p, "TP3 (" + str.tostring(rr_tp3) + "R)", style=label.style_label_left, color=tr_bg, textcolor=#00bfa5, size=size.small)
-
-// Компактная таблица MTF Bias (в стиле 1-го скриншота)
+// Компактная таблица MTF Bias
 bias_str(int b) => b == 1 ? "↑" : b == -1 ? "↓" : "—"
 bias_col(int b) => b == 1 ? #00e676 : b == -1 ? #ff5252 : color.gray
 
 var _tbl_pos = tbl_pos_str == "Сверху по центру" ? position.top_center : tbl_pos_str == "Сверху слева" ? position.top_left : tbl_pos_str == "Снизу справа" ? position.bottom_right : tbl_pos_str == "Снизу по центру" ? position.bottom_center : tbl_pos_str == "Снизу слева" ? position.bottom_left : tbl_pos_str == "Справа по центру" ? position.middle_right : tbl_pos_str == "Слева по центру" ? position.middle_left : position.top_right
-var table tbl = table.new(_tbl_pos, 7, 3, bgcolor=color.new(#131722, 15), border_color=color.new(#2a2e39, 0), border_width=1)
+var table tbl = table.new(_tbl_pos, 6, 2, bgcolor=color.new(#131722, 15), border_color=color.new(#2a2e39, 0), border_width=1)
 if barstate.islast and show_bias_tbl
-    table.cell(tbl, 0, 0, "MTF Bias & Setup [HTF: " + fmt_tf_label(htf_tf) + "]", text_color=color.white, bgcolor=color.new(#2a2e39, 0), text_size=size.small)
-    table.merge_cells(tbl, 0, 0, 6, 0)
+    table.cell(tbl, 0, 0, "MTF Bias [HTF: " + fmt_tf_label(htf_tf) + "]", text_color=color.white, bgcolor=color.new(#2a2e39, 0), text_size=size.small)
+    table.merge_cells(tbl, 0, 0, 5, 0)
 
     table.cell(tbl, 0, 1, "ТФ Bias", text_color=color.silver, text_size=size.small)
     table.cell(tbl, 1, 1, has_15m_data ? "15m " + bias_str(bias_15m) : "15m N/A", text_color=has_15m_data ? bias_col(bias_15m) : color.gray, text_size=size.small)
@@ -937,86 +633,3 @@ if barstate.islast and show_bias_tbl
     table.cell(tbl, 3, 1, "4H " + bias_str(bias_4h), text_color=bias_col(bias_4h), text_size=size.small)
     table.cell(tbl, 4, 1, "1D " + bias_str(bias_1d), text_color=bias_col(bias_1d), text_size=size.small)
     table.cell(tbl, 5, 1, "W " + bias_str(bias_1w), text_color=bias_col(bias_1w), text_size=size.small)
-    if enable_ote_calc
-        table.cell(tbl, 6, 1, "OTE " + str.tostring(ote_target), text_color=color.yellow, text_size=size.small)
-        bool any_sweep_req = req_liq_sweep or req_idm_sweep
-        string htf_b_txt = not req_htf_bias ? "HTF —" : (raw_htf_aligned ? "HTF ✔" : "HTF ✖")
-        color htf_b_col  = not req_htf_bias ? color.gray : (raw_htf_aligned ? #00e676 : #ff5252)
-        string bos_txt   = has_any_bos ? "BOS ✔" : "BOS ✖"
-        color bos_col    = has_any_bos ? #00e676 : #ff5252
-        string sweep_txt = not any_sweep_req ? "Sweep —" : (raw_sweep_ok ? "Sweep ✔" : "Sweep ✖")
-        color sweep_col  = not any_sweep_req ? color.gray : (raw_sweep_ok ? #00e676 : #ff5252)
-        string fvg_txt   = raw_fvg_ok ? "FVG ✔" : "FVG ✖"
-        color fvg_col    = raw_fvg_ok ? #00e676 : #ff5252
-
-        table.cell(tbl, 0, 2, "Факторы", text_color=color.silver, text_size=size.small)
-        table.cell(tbl, 1, 2, htf_b_txt, text_color=htf_b_col, text_size=size.small)
-        table.cell(tbl, 2, 2, bos_txt, text_color=bos_col, text_size=size.small)
-        table.cell(tbl, 3, 2, sweep_txt, text_color=sweep_col, text_size=size.small)
-        table.cell(tbl, 4, 2, fvg_txt, text_color=fvg_col, text_size=size.small)
-        table.cell(tbl, 5, 2, found_valid ? "VALID ✔" : "WAIT ✖", text_color=found_valid ? #00e676 : #ff5252, text_size=size.small)
-        table.merge_cells(tbl, 5, 2, 6, 2)
-    else
-        table.cell(tbl, 6, 1, "", bgcolor=color.new(color.black, 100), text_size=size.small)
-        table.clear(tbl, 0, 2, 6, 2)
-
-var table dbg_tbl = table.new(position.bottom_right, 2, 6, bgcolor=color.new(#131722, 10), border_color=color.new(#2a2e39, 0), border_width=1)
-if barstate.islast
-    if enable_ote_calc and show_debug_tbl
-        table.cell(dbg_tbl, 0, 0, "DEBUG: Диагностика свинга и OTE", text_color=color.aqua, bgcolor=color.new(#1e222d, 0), text_size=size.tiny)
-        table.merge_cells(dbg_tbl, 0, 0, 1, 0)
-        string sw_mode = found_valid ? "VALID" : (not na(selected_sw) ? "FALLBACK" : "HISTORY[0]")
-        string sw_info = na(eval_sw) ? "Нет свингов" : (eval_sw.dir == 1 ? "LONG" : "SHORT") + " (" + sw_mode + "), возраст: " + str.tostring(bar_index - eval_sw.end_bar) + " бар."
-        table.cell(dbg_tbl, 0, 1, "Свинг:", text_color=color.silver, text_size=size.tiny)
-        table.cell(dbg_tbl, 1, 1, sw_info, text_color=color.white, text_size=size.tiny)
-        string p10_info = na(eval_sw) ? "—" : "1 = " + str.tostring(eval_sw.dir == -1 ? eval_sw.hi : eval_sw.lo, format.mintick) + " | 0 = " + str.tostring(eval_sw.dir == -1 ? eval_sw.lo : eval_sw.hi, format.mintick)
-        table.cell(dbg_tbl, 0, 2, "Экстремумы:", text_color=color.silver, text_size=size.tiny)
-        table.cell(dbg_tbl, 1, 2, p10_info, text_color=color.yellow, text_size=size.tiny)
-        string ote_info = "—"
-        if not na(eval_sw)
-            float _dr = eval_sw.hi - eval_sw.lo
-            float _dmin = eval_sw.dir == -1 ? eval_sw.lo + _dr * ote_min : eval_sw.hi - _dr * ote_min
-            float _dtrg = eval_sw.dir == -1 ? eval_sw.lo + _dr * ote_target : eval_sw.hi - _dr * ote_target
-            float _dmax = eval_sw.dir == -1 ? eval_sw.lo + _dr * ote_max : eval_sw.hi - _dr * ote_max
-            ote_info := str.tostring(_dmin, format.mintick) + " .. [" + str.tostring(_dtrg, format.mintick) + "] .. " + str.tostring(_dmax, format.mintick)
-        table.cell(dbg_tbl, 0, 3, "Зона OTE:", text_color=color.silver, text_size=size.tiny)
-        table.cell(dbg_tbl, 1, 3, ote_info, text_color=#00e676, text_size=size.tiny)
-        string fvg_cnt_info = "LTF: " + str.tostring(array.size(fvg_list)) + " шт. | HTF (" + fmt_tf_label(htf_tf) + "): " + str.tostring(array.size(htf_fvg_boxes)) + " шт."
-        if array.size(htf_fvg_boxes) > 0
-            ZoneObj top_hz = array.get(htf_fvg_boxes, 0)
-            fvg_cnt_info += " [" + str.tostring(top_hz.bot, format.mintick) + ".." + str.tostring(top_hz.top, format.mintick) + "]"
-        table.cell(dbg_tbl, 0, 4, "Пул FVG:", text_color=color.silver, text_size=size.tiny)
-        table.cell(dbg_tbl, 1, 4, fvg_cnt_info, text_color=color.white, text_size=size.tiny)
-        string blk_reason = found_valid ? "Все условия выполнены ✔" : ""
-        if not found_valid
-            blk_reason := na(eval_sw) ? "Нет свинга" : (req_htf_bias and not raw_htf_aligned ? "HTF ✖; " : "") + ((req_liq_sweep or req_idm_sweep) and not raw_sweep_ok ? "Sweep ✖; " : "") + (not raw_fvg_ok ? "FVG в OTE ✖" : "")
-        table.cell(dbg_tbl, 0, 5, "Статус:", text_color=color.silver, text_size=size.tiny)
-        table.cell(dbg_tbl, 1, 5, blk_reason, text_color=found_valid ? #00e676 : #ff5252, text_size=size.tiny)
-    else
-        table.clear(dbg_tbl, 0, 0, 1, 5)
-
-var box dbg_ote_bx = na
-var label dbg_ote_lbl = na
-var line dbg_l1 = na
-var line dbg_l0 = na
-var label dbg_lb1 = na
-var label dbg_lb0 = na
-if barstate.islast
-    box.delete(dbg_ote_bx)
-    label.delete(dbg_ote_lbl)
-    line.delete(dbg_l1), line.delete(dbg_l0)
-    label.delete(dbg_lb1), label.delete(dbg_lb0)
-    if enable_ote_calc and show_debug_tbl and not na(eval_sw) and na(selected_sw)
-        float _dr = eval_sw.hi - eval_sw.lo
-        float _dp0 = eval_sw.dir == -1 ? eval_sw.lo : eval_sw.hi
-        float _dp1 = eval_sw.dir == -1 ? eval_sw.hi : eval_sw.lo
-        float _dmin = eval_sw.dir == -1 ? eval_sw.lo + _dr * ote_min : eval_sw.hi - _dr * ote_min
-        float _dmax = eval_sw.dir == -1 ? eval_sw.lo + _dr * ote_max : eval_sw.hi - _dr * ote_max
-        float _dt = math.max(_dmin, _dmax), float _db = math.min(_dmin, _dmax)
-        int _dx2 = bar_index + 15
-        dbg_l1 := line.new(eval_sw.start_bar, _dp1, _dx2, _dp1, color=color.new(color.aqua, 40), style=line.style_dotted, width=1)
-        dbg_lb1 := label.new(_dx2, _dp1, "DBG 1", style=label.style_label_left, color=color.new(color.black, 100), textcolor=color.aqua, size=size.tiny)
-        dbg_l0 := line.new(eval_sw.start_bar, _dp0, _dx2, _dp0, color=color.new(color.aqua, 40), style=line.style_dotted, width=1)
-        dbg_lb0 := label.new(_dx2, _dp0, "DBG 0", style=label.style_label_left, color=color.new(color.black, 100), textcolor=color.aqua, size=size.tiny)
-        dbg_ote_bx := box.new(eval_sw.start_bar, _dt, _dx2, _db, bgcolor=color.new(color.aqua, 92), border_color=color.aqua, border_style=line.style_dashed, border_width=1)
-        dbg_ote_lbl := label.new(_dx2, (_dt + _db) / 2, "DEBUG OTE (" + (eval_sw.dir == 1 ? "LONG" : "SHORT") + ")", style=label.style_label_left, color=color.new(color.black, 100), textcolor=color.aqua, size=size.tiny)
