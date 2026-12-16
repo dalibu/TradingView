@@ -40,7 +40,8 @@ show_htf_fvg_box   = input.bool(true, "Показывать FVG старшего
 show_all_fvg       = input.bool(true, "FVG", inline="fvg_vis", group=grp_vis)
 show_mitigated_fvg = input.bool(false, "перекрытые (Mitigated)", inline="fvg_vis", group=grp_vis)
 show_ifvg          = input.bool(true, "IFVG (инверсия FVG)", group=grp_vis)
-show_ob            = input.bool(true, "Order Blocks (OB)", group=grp_vis)
+show_ob            = input.bool(true, "Order Blocks (OB)", inline="ob_m", group=grp_vis)
+ob_mode_str        = input.string("Серия свечей", "", options=["Серия свечей", "Одна свеча"], inline="ob_m", group=grp_vis)
 show_poi_mid       = input.bool(true, "Средние линии зон POI", group=grp_vis)
 
 grp_sty = "5. Стили: Структура и Сетка OTE"
@@ -386,9 +387,25 @@ if in_active_window
         for k = 1 to 15
             if ob_dir == 1 and close[k] < open[k]
                 ob_t := high[k], ob_b := low[k], ob_x := bar_index - k
+                if ob_mode_str == "Серия свечей"
+                    for m = 1 to 3
+                        if close[k + m] < open[k + m]
+                            ob_t := math.max(ob_t, high[k + m])
+                            ob_b := math.min(ob_b, low[k + m])
+                            ob_x := bar_index - (k + m)
+                        else
+                            break
                 break
             if ob_dir == -1 and close[k] > open[k]
                 ob_t := high[k], ob_b := low[k], ob_x := bar_index - k
+                if ob_mode_str == "Серия свечей"
+                    for m = 1 to 3
+                        if close[k + m] > open[k + m]
+                            ob_t := math.max(ob_t, high[k + m])
+                            ob_b := math.min(ob_b, low[k + m])
+                            ob_x := bar_index - (k + m)
+                        else
+                            break
                 break
         if not na(ob_t)
             if array.size(ob_list) > 0
