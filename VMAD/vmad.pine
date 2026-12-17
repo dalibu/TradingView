@@ -11,6 +11,8 @@ showTrigger = input.bool(true, "Показывать точку старта о�
 showFVG     = input.bool(true, "Показывать активные FVG")
 showOB      = input.bool(true, "Показывать валидные Ордер-блоки")
 maxDRs      = input.int(4, "Количество диапазонов на графике", minval=1, maxval=15)
+showDebug   = input.bool(true, "Показывать Debug-таблицу")
+debugPos    = input.string("Нижний правый", "Позиция Debug-таблицы", options=["Верхний левый", "Верхний центр", "Верхний правый", "Средний левый", "Средний правый", "Нижний левый", "Нижний центр", "Нижний правый"])
 
 cBull = color.new(#089981, 0)
 cBear = color.new(#f23645, 0)
@@ -32,6 +34,11 @@ var float[] fLList   = array.new_float(), var int[] fLIdxList = array.new_int()
 
 var box[]  drBoxes = array.new_box()
 var line[] eqLines = array.new_line()
+var label[] drStartLbs  = array.new_label()
+var label[] drEndLbs    = array.new_label()
+
+fmtTime(int ts) =>
+    na(ts) ? "-" : str.format("{0,date,dd MMM HH:mm}", ts)
 var box[]  fvgB    = array.new_box(), var bool[] fvgDir = array.new_bool()
 var box[]  obB     = array.new_box(), var bool[] obDir  = array.new_bool()
 
@@ -45,19 +52,31 @@ closeCurrentDR() =>
     if array.size(drBoxes) > 0
         box.set_right(array.last(drBoxes), bar_index)
         line.set_x2(array.last(eqLines), bar_index)
+        if showDebug and array.size(drEndLbs) > 0
+            label endLb = array.last(drEndLbs)
+            label.set_xy(endLb, bar_index, box.get_top(array.last(drBoxes)))
+            label.set_text(endLb, "→ " + fmtTime(time))
 
 updateActiveDR(int sIdx, float top, float bot, bool isNew) =>
-    if showDR and not na(top) and not na(bot) and not na(sIdx)
+    if showDR and not na(top) and not na(bot) and top > bot and not na(sIdx)
         eq = (top + bot) / 2.0
-        int safeStart = math.max(sIdx, bar_index - 300)
+        int safeStart = math.max(sIdx, bar_index - 350)
+        int offset = math.min(math.max(0, bar_index - safeStart), 4999)
+        int sTime = time[offset]
         if isNew or array.size(drBoxes) == 0
-            b = box.new(safeStart, top, bar_index, bot, border_color=color.new(color.gray, 40), bgcolor=color.new(#787b86, 88))
+            b = box.new(safeStart, top, bar_index, bot, border_color=color.new(color.gray, 40), bgcolor=color.new(#787b86, 85))
             l = line.new(safeStart, eq, bar_index, eq, color=color.white, style=line.style_dotted)
+            label sLb = showDebug ? label.new(safeStart, top, fmtTime(sTime), style=label.style_label_down, color=color.new(#2a2e39, 20), textcolor=color.aqua, size=size.tiny) : na
+            label eLb = showDebug ? label.new(bar_index, top, "ACTIVE", style=label.style_label_down, color=color.new(#2a2e39, 20), textcolor=color.yellow, size=size.tiny) : na
             array.push(drBoxes, b)
             array.push(eqLines, l)
+            array.push(drStartLbs, sLb)
+            array.push(drEndLbs, eLb)
             if array.size(drBoxes) > maxDRs
                 box.delete(array.shift(drBoxes))
                 line.delete(array.shift(eqLines))
+                label.delete(array.shift(drStartLbs))
+                label.delete(array.shift(drEndLbs))
         else
             b = array.last(drBoxes)
             l = array.last(eqLines)
@@ -65,6 +84,9 @@ updateActiveDR(int sIdx, float top, float bot, bool isNew) =>
             box.set_rightbottom(b, bar_index, bot)
             line.set_xy1(l, safeStart, eq)
             line.set_xy2(l, bar_index, eq)
+            if showDebug and array.size(drStartLbs) > 0
+                label.set_xy(array.last(drStartLbs), safeStart, top)
+                label.set_xy(array.last(drEndLbs), bar_index, top)
 
 // 1. Имбалансы (FVG)
 if showFVG and bar_index >= 2
@@ -227,3 +249,61 @@ if array.size(obB) > 0
         if (isB and close < box.get_bottom(b)) or (not isB and close > box.get_top(b)) or (bar_index - box.get_left(b) > 25)
             box.delete(array.remove(obB, i))
             array.remove(obDir, i)
+
+
+// 5. Debug-таблица состояния стратегии
+getTablePos(string posStr) =>
+    switch posStr
+        "Верхний левый"  => position.top_left
+        "Верхний центр"  => position.top_center
+        "Верхний правый" => position.top_right
+        "Средний левый"  => position.middle_left
+        "Средний правый" => position.middle_right
+        "Нижний левый"   => position.bottom_left
+        "Нижний центр"   => position.bottom_center
+        => position.bottom_right
+
+var table dbgTbl = na
+if showDebug and barstate.islast
+    if not na(dbgTbl)
+        table.delete(dbgTbl)
+    dbgTbl := table.new(getTablePos(debugPos), 2, 9, bgcolor=color.new(#131722, 15), border_color=color.new(color.gray, 50), border_width=1)
+
+    string trTxt = trend == 1 ? "БЫЧИЙ (Лонг)" : trend == -1 ? "МЕДВЕЖИЙ (Шорт)" : "ОЖИДАНИЕ"
+    color  trCol = trend == 1 ? cBull : trend == -1 ? cBear : color.gray
+
+    float eqVal  = (not na(drH) and not na(drL)) ? (drH + drL) / 2.0 : na
+    bool inZone  = not na(eqVal) and ((trend == 1 and close <= eqVal) or (trend == -1 and close >= eqVal))
+    string zTxt  = na(eqVal) ? "-" : (trend == 1 ? (close <= eqVal ? "DISCOUNT (Зона покупок)" : "PREMIUM (Ждём откат < 0.5)") : (close >= eqVal ? "PREMIUM (Зона продаж)" : "DISCOUNT (Ждём откат > 0.5)"))
+    color  zCol  = inZone ? cBull : color.orange
+
+    string fracTxt = hasFrac ? "ДА (3-св. фрактал есть)" : "НЕТ (Ждём откат)"
+    string pbTxt   = trend == 1 ? (na(pbLow) ? "-" : str.tostring(pbLow, format.mintick)) : (na(pbHigh) ? "-" : str.tostring(pbHigh, format.mintick))
+
+    table.cell(dbgTbl, 0, 0, "VMAD DEBUG", text_color=color.white, text_size=size.small, bgcolor=color.new(#2a2e39, 0))
+    table.cell(dbgTbl, 1, 0, syminfo.ticker + " (" + timeframe.period + ")", text_color=color.silver, text_size=size.small, bgcolor=color.new(#2a2e39, 0))
+
+    table.cell(dbgTbl, 0, 1, "Тренд:", text_color=color.silver, text_size=size.tiny, text_halign=text.align_left)
+    table.cell(dbgTbl, 1, 1, trTxt, text_color=trCol, text_size=size.tiny, text_halign=text.align_right)
+
+    table.cell(dbgTbl, 0, 2, "Верх DR (1):", text_color=color.silver, text_size=size.tiny, text_halign=text.align_left)
+    table.cell(dbgTbl, 1, 2, na(drH) ? "-" : str.tostring(drH, format.mintick), text_color=color.white, text_size=size.tiny, text_halign=text.align_right)
+
+    table.cell(dbgTbl, 0, 3, "Середина (0.5):", text_color=color.silver, text_size=size.tiny, text_halign=text.align_left)
+    table.cell(dbgTbl, 1, 3, na(eqVal) ? "-" : str.tostring(eqVal, format.mintick), text_color=color.yellow, text_size=size.tiny, text_halign=text.align_right)
+
+    table.cell(dbgTbl, 0, 4, "Низ DR (0):", text_color=color.silver, text_size=size.tiny, text_halign=text.align_left)
+    table.cell(dbgTbl, 1, 4, na(drL) ? "-" : str.tostring(drL, format.mintick), text_color=color.white, text_size=size.tiny, text_halign=text.align_right)
+
+    table.cell(dbgTbl, 0, 5, "Положение цены:", text_color=color.silver, text_size=size.tiny, text_halign=text.align_left)
+    table.cell(dbgTbl, 1, 5, zTxt, text_color=zCol, text_size=size.tiny, text_halign=text.align_right)
+
+    table.cell(dbgTbl, 0, 6, "Фрактал отката:", text_color=color.silver, text_size=size.tiny, text_halign=text.align_left)
+    table.cell(dbgTbl, 1, 6, fracTxt, text_color=hasFrac ? cBull : color.gray, text_size=size.tiny, text_halign=text.align_right)
+
+    table.cell(dbgTbl, 0, 7, "Старт след. DR (✓):", text_color=color.silver, text_size=size.tiny, text_halign=text.align_left)
+    table.cell(dbgTbl, 1, 7, pbTxt, text_color=color.aqua, text_size=size.tiny, text_halign=text.align_right)
+
+    string curStartTxt = (showDebug and array.size(drStartLbs) > 0) ? label.get_text(array.last(drStartLbs)) : "-"
+    table.cell(dbgTbl, 0, 8, "Старт текущего DR:", text_color=color.silver, text_size=size.tiny, text_halign=text.align_left)
+    table.cell(dbgTbl, 1, 8, curStartTxt, text_color=color.white, text_size=size.tiny, text_halign=text.align_right)
