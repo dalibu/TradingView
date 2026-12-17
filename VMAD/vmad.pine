@@ -1,0 +1,172 @@
+// This Pine Script® code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org
+// © artishock
+
+//@version=6
+indicator("DR & OB (by VMAD)", shorttitle="[ArtiShock] DR & OB", overlay=true, max_boxes_count=150, max_lines_count=150, max_labels_count=150)
+
+showDR      = input.bool(true, "Показывать Dealing Range и 0.5")
+showBOS     = input.bool(true, "Показывать BOS и MSS")
+showTrigger = input.bool(true, "Показывать точку старта отката (✓)")
+showFVG     = input.bool(true, "Показывать активные FVG")
+showOB      = input.bool(true, "Показывать валидные Ордер-блоки")
+maxDRs      = input.int(4, "Количество диапазонов на графике", minval=1, maxval=15)
+
+cBull = color.new(#089981, 0)
+cBear = color.new(#f23645, 0)
+
+var int   trend     = 0
+var float drH       = na
+var float drL       = na
+var int   drStart   = na
+var int   drPeakIdx = na
+var float pbLow     = na
+var int   pbLowIdx  = na
+var float pbHigh    = na
+var int   pbHighIdx = na
+
+var box[]  drBoxes = array.new_box()
+var line[] eqLines = array.new_line()
+var box[]  fvgB    = array.new_box(), var bool[] fvgDir = array.new_bool()
+var box[]  obB     = array.new_box(), var bool[] obDir  = array.new_bool()
+
+drawStruct(int x1, int x2, float y, string txt, color col, bool isDashed) =>
+    if showBOS
+        int safeX1 = math.max(x1, bar_index - 300)
+        line.new(safeX1, y, x2, y, color=col, style=isDashed ? line.style_dashed : line.style_solid)
+        label.new(math.round((safeX1 + x2) / 2), y, txt, style=label.style_label_down, color=color.new(color.black, 100), textcolor=col, size=size.tiny)
+
+closeCurrentDR() =>
+    if array.size(drBoxes) > 0
+        box.set_right(array.last(drBoxes), bar_index)
+        line.set_x2(array.last(eqLines), bar_index)
+
+updateActiveDR(int sIdx, float top, float bot, bool isNew) =>
+    if showDR and not na(top) and not na(bot) and not na(sIdx)
+        eq = (top + bot) / 2.0
+        int safeStart = math.max(sIdx, bar_index - 300)
+        if isNew or array.size(drBoxes) == 0
+            b = box.new(safeStart, top, bar_index, bot, border_color=color.new(color.gray, 40), bgcolor=color.new(#787b86, 88))
+            l = line.new(safeStart, eq, bar_index, eq, color=color.white, style=line.style_dotted)
+            array.push(drBoxes, b)
+            array.push(eqLines, l)
+            if array.size(drBoxes) > maxDRs
+                box.delete(array.shift(drBoxes))
+                line.delete(array.shift(eqLines))
+        else
+            b = array.last(drBoxes)
+            l = array.last(eqLines)
+            box.set_lefttop(b, safeStart, top)
+            box.set_rightbottom(b, bar_index, bot)
+            line.set_xy1(l, safeStart, eq)
+            line.set_xy2(l, bar_index, eq)
+
+// 1. Имбалансы (FVG)
+if showFVG and bar_index >= 2
+    if low > high[2] and close[1] > open[1]
+        array.push(fvgB, box.new(bar_index - 2, low, bar_index, high[2], border_color=na, bgcolor=color.new(#ffeb3b, 84)))
+        array.push(fvgDir, true)
+    if high < low[2] and close[1] < open[1]
+        array.push(fvgB, box.new(bar_index - 2, low[2], bar_index, high, border_color=na, bgcolor=color.new(#ffeb3b, 84)))
+        array.push(fvgDir, false)
+
+if array.size(fvgB) > 0
+    for i = array.size(fvgB) - 1 to 0
+        b = array.get(fvgB, i), isB = array.get(fvgDir, i)
+        if (isB and close < box.get_bottom(b)) or (not isB and close > box.get_top(b)) or (bar_index - box.get_left(b) > 30)
+            box.delete(array.remove(fvgB, i))
+            array.remove(fvgDir, i)
+        else
+            box.set_right(b, bar_index)
+
+// 2. Инициализация по первым свингам
+isSwH = high[1] > high[2] and high[1] > high[0]
+isSwL = low[1] < low[2] and low[1] < low[0]
+var float initH = na, var float initL = na, var int initHIdx = na, var int initLIdx = na
+if isSwH
+    initH := high[1], initHIdx := bar_index - 1
+if isSwL
+    initL := low[1], initLIdx := bar_index - 1
+
+if trend == 0 and not na(initH) and not na(initL)
+    if close > initH
+        drawStruct(initHIdx, bar_index, initH, "MSS", cBull, true)
+        trend := 1, drL := initL, drH := high, drStart := initLIdx, drPeakIdx := bar_index
+        pbLow := high, pbLowIdx := bar_index
+        updateActiveDR(drStart, drH, drL, true)
+    else if close < initL
+        drawStruct(initLIdx, bar_index, initL, "MSS", cBear, true)
+        trend := -1, drH := initH, drL := low, drStart := initHIdx, drPeakIdx := bar_index
+        pbHigh := low, pbHighIdx := bar_index
+        updateActiveDR(drStart, drH, drL, true)
+
+// 3. Основная логика ступенек диапазона (без застреваний на любом ТФ)
+if trend == 1
+    if na(pbLow) or low <= pbLow
+        pbLow := low, pbLowIdx := bar_index
+    if na(pbHigh) or high >= pbHigh
+        pbHigh := high, pbHighIdx := bar_index
+
+    if close < drL
+        closeCurrentDR()
+        drawStruct(drStart, bar_index, drL, "MSS", cBear, true)
+        trend := -1, drH := pbHigh, drL := low, drStart := pbHighIdx, drPeakIdx := bar_index
+        pbHigh := low, pbHighIdx := bar_index, pbLow := high, pbLowIdx := bar_index
+        updateActiveDR(drStart, drH, drL, true)
+    else if close > drH
+        closeCurrentDR()
+        drawStruct(drPeakIdx, bar_index, drH, "BOS", cBull, false)
+        if showTrigger
+            label.new(pbLowIdx, pbLow, "✓", style=label.style_label_up, color=color.new(color.black, 100), textcolor=cBull, size=size.small)
+        drL := pbLow, drH := high, drStart := pbLowIdx, drPeakIdx := bar_index
+        pbLow := high, pbLowIdx := bar_index, pbHigh := high, pbHighIdx := bar_index
+        updateActiveDR(drStart, drH, drL, true)
+    else if high > drH
+        drH := high, drPeakIdx := bar_index
+        pbLow := high, pbLowIdx := bar_index
+        updateActiveDR(drStart, drH, drL, false)
+    else
+        updateActiveDR(drStart, drH, drL, false)
+
+else if trend == -1
+    if na(pbHigh) or high >= pbHigh
+        pbHigh := high, pbHighIdx := bar_index
+    if na(pbLow) or low <= pbLow
+        pbLow := low, pbLowIdx := bar_index
+
+    if close > drH
+        closeCurrentDR()
+        drawStruct(drStart, bar_index, drH, "MSS", cBull, true)
+        trend := 1, drL := pbLow, drH := high, drStart := pbLowIdx, drPeakIdx := bar_index
+        pbLow := high, pbLowIdx := bar_index, pbHigh := low, pbHighIdx := bar_index
+        updateActiveDR(drStart, drH, drL, true)
+    else if close < drL
+        closeCurrentDR()
+        drawStruct(drPeakIdx, bar_index, drL, "BOS", cBear, false)
+        if showTrigger
+            label.new(pbHighIdx, pbHigh, "✓", style=label.style_label_down, color=color.new(color.black, 100), textcolor=cBear, size=size.small)
+        drH := pbHigh, drL := low, drStart := pbHighIdx, drPeakIdx := bar_index
+        pbHigh := low, pbHighIdx := bar_index, pbLow := low, pbLowIdx := bar_index
+        updateActiveDR(drStart, drH, drL, true)
+    else if low < drL
+        drL := low, drPeakIdx := bar_index
+        pbHigh := low, pbHighIdx := bar_index
+        updateActiveDR(drStart, drH, drL, false)
+    else
+        updateActiveDR(drStart, drH, drL, false)
+
+// 4. Ордер-блоки в Discount / Premium текущего диапазона
+if showOB and not na(drH) and not na(drL)
+    eq = (drH + drL) / 2.0
+    if trend == 1 and low[1] <= eq and low[1] < low[2] and close > high[1]
+        array.push(obB, box.new(bar_index - 1, high[1], bar_index + 6, low[1], border_color=cBull, bgcolor=color.new(cBull, 75), text="OB", text_color=cBull, text_size=size.tiny))
+        array.push(obDir, true)
+    if trend == -1 and high[1] >= eq and high[1] > high[2] and close < low[1]
+        array.push(obB, box.new(bar_index - 1, high[1], bar_index + 6, low[1], border_color=cBear, bgcolor=color.new(cBear, 75), text="OB", text_color=cBear, text_size=size.tiny))
+        array.push(obDir, false)
+
+if array.size(obB) > 0
+    for i = array.size(obB) - 1 to 0
+        b = array.get(obB, i), isB = array.get(obDir, i)
+        if (isB and close < box.get_bottom(b)) or (not isB and close > box.get_top(b)) or (bar_index - box.get_left(b) > 25)
+            box.delete(array.remove(obB, i))
+            array.remove(obDir, i)
