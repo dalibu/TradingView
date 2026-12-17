@@ -130,11 +130,11 @@ if trend == 1
     if na(pbHigh) or high >= pbHigh
         pbHigh := high, pbHighIdx := bar_index
 
-    // Слом структуры вниз (MSS)
+    // Слом структуры вниз (MSS) -> старт строго от локального пика текущего диапазона (drH)
     if close < drL
         closeCurrentDR()
         drawStruct(drStart, bar_index, drL, "MSS", cBear, true)
-        trend := -1, drH := pbHigh, drL := low, drStart := drPeakIdx, drPeakIdx := bar_index
+        trend := -1, drL := low, drStart := drPeakIdx, drPeakIdx := bar_index
         hasFrac := false, pbHigh := low, pbHighIdx := bar_index, pbLow := low, pbLowIdx := bar_index
         updateActiveDR(drStart, drH, drL, true)
     // Перебитие вершины телом (BOS) -> срабатывает, как только был 3-свечной фрактал отката
@@ -170,11 +170,11 @@ else if trend == -1
     if na(pbLow) or low <= pbLow
         pbLow := low, pbLowIdx := bar_index
 
-    // Слом структуры вверх (MSS)
+    // Слом структуры вверх (MSS) -> старт строго от локального дна текущего диапазона (drL)
     if close > drH
         closeCurrentDR()
         drawStruct(drStart, bar_index, drH, "MSS", cBull, true)
-        trend := 1, drL := pbLow, drH := high, drStart := drPeakIdx, drPeakIdx := bar_index
+        trend := 1, drH := high, drStart := drPeakIdx, drPeakIdx := bar_index
         hasFrac := false, pbLow := high, pbLowIdx := bar_index, pbHigh := high, pbHighIdx := bar_index
         updateActiveDR(drStart, drH, drL, true)
     // Перебитие дна телом (BOS) -> срабатывает, как только был 3-свечной фрактал отката
