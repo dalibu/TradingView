@@ -10,6 +10,12 @@ showFrac    = input.bool(true, "Показывать 3-свечные фракт
 showTrigger = input.bool(true, "Показывать точку старта отката (✓)")
 showFVG     = input.bool(true, "Показывать активные FVG")
 showOB      = input.bool(true, "Показывать валидные Ордер-блоки")
+obMode      = input.string("Серия свечей", "Режим построения OB", options=["Серия свечей", "Одна свеча"])
+showTrade     = input.bool(true, "Показывать позицию (линии Entry / TP / SL)")
+entryMode     = input.string("Лимитка (0.5 OB)", "Точка входа", options=["Лимитка (0.5 OB)", "По рынку (Close)"])
+onlyLastTrade = input.bool(true, "Показывать только последнюю позицию")
+minRR         = input.float(1.0, "Минимальный R:R для входа", minval=0.5, maxval=5.0, step=0.1)
+showStaticR   = input.bool(false, "Показывать уровень статичного входа 1.6R")
 maxDRs      = input.int(4, "Количество диапазонов на графике", minval=1, maxval=15)
 showDebug   = input.bool(true, "Показывать Debug-таблицу")
 debugPos    = input.string("Нижний правый", "Позиция Debug-таблицы", options=["Верхний левый", "Верхний центр", "Верхний правый", "Средний левый", "Средний правый", "Нижний левый", "Нижний центр", "Нижний правый"])
@@ -23,7 +29,8 @@ var float drL        = na
 var int   drStart    = na
 var int   drPeakIdx  = na
 var bool  hasFrac    = false
-var bool  rebalanced = false
+var bool  rebalanced     = false
+var int   lastTradeDrStart = na
 var float pbLow      = na
 var int   pbLowIdx   = na
 var float pbHigh     = na
@@ -41,6 +48,53 @@ fmtTime(int ts) =>
     na(ts) ? "-" : str.format("{0,date,dd MMM HH:mm}", ts)
 var box[]  fvgB    = array.new_box(), var bool[] fvgDir = array.new_bool()
 var box[]  obB     = array.new_box(), var bool[] obDir  = array.new_bool()
+var line[]  entLines    = array.new_line()
+var box[]   tpBoxes     = array.new_box()
+var box[]   slBoxes     = array.new_box()
+var float[] tradeTpVal  = array.new_float()
+var float[] tradeSlVal  = array.new_float()
+var float[] tradeRrVal  = array.new_float()
+var label[] entLbs      = array.new_label()
+var label[] tpLbs       = array.new_label()
+var label[] slLbs       = array.new_label()
+var bool[]  tradeOpen   = array.new_bool()
+var bool[]  tradeLong   = array.new_bool()
+var bool[]  tradeFilled = array.new_bool()
+var line    staticLn   = na
+var label   staticLb   = na
+
+drawTradeSetup(int x1, int x2, float entry, float sl, float tp, bool isLong) =>
+    if showTrade and drStart != lastTradeDrStart and not na(entry) and not na(sl) and not na(tp)
+        float risk   = math.abs(entry - sl)
+        float reward = math.abs(tp - entry)
+        float rr     = risk > 0 ? reward / risk : 0.0
+        if rr >= minRR
+            int endX = x1 + 6
+            line lEnt = line.new(x1, entry, endX, entry, color=color.aqua, style=line.style_solid, width=1)
+            box  bTp  = box.new(x1, math.max(entry, tp), endX, math.min(entry, tp), border_color=color.new(cBull, 15), border_width=1, bgcolor=na)
+            box  bSl  = box.new(x1, math.max(entry, sl), endX, math.min(entry, sl), border_color=color.new(cBear, 15), border_width=1, bgcolor=na)
+
+            string dirStr = isLong ? "LONG" : "SHORT"
+            color  tpCol  = rr >= 1.6 ? cBull : color.orange
+            label  lbEnt  = label.new(endX, entry, dirStr + " Entry", style=label.style_label_left, color=color.new(#131722, 100), textcolor=color.aqua, size=size.tiny)
+            label  lbTp   = label.new(endX, tp, "TP (+" + str.tostring(rr, "#.##") + "R)", style=label.style_label_left, color=color.new(#131722, 100), textcolor=tpCol, size=size.tiny)
+            label  lbSl   = label.new(endX, sl, "SL (-1R)", style=label.style_label_left, color=color.new(#131722, 100), textcolor=cBear, size=size.tiny)
+
+            array.push(entLines, lEnt), array.push(tpBoxes, bTp), array.push(slBoxes, bSl)
+            array.push(tradeTpVal, tp), array.push(tradeSlVal, sl), array.push(tradeRrVal, rr)
+            array.push(entLbs, lbEnt),  array.push(tpLbs, lbTp),  array.push(slLbs, lbSl)
+            bool isMkt = entryMode == "По рынку (Close)"
+            array.push(tradeOpen, true), array.push(tradeLong, isLong), array.push(tradeFilled, isMkt)
+            if isMkt
+                label.new(x1, entry, "● IN", style=label.style_label_down, color=color.new(#131722, 10), textcolor=color.aqua, size=size.tiny)
+
+            int maxKeep = onlyLastTrade ? 1 : maxDRs
+            while array.size(entLines) > maxKeep
+                line.delete(array.shift(entLines))
+                box.delete(array.shift(tpBoxes)), box.delete(array.shift(slBoxes))
+                array.shift(tradeTpVal), array.shift(tradeSlVal), array.shift(tradeRrVal)
+                label.delete(array.shift(entLbs)), label.delete(array.shift(tpLbs)), label.delete(array.shift(slLbs))
+                array.shift(tradeOpen), array.shift(tradeLong), array.shift(tradeFilled)
 
 drawStruct(int x1, int x2, float y, string txt, color col, bool isDashed) =>
     if showBOS
@@ -121,10 +175,14 @@ addFrac(int x, float y, string txt, color col) =>
 if isSwH
     initH := high[1], initHIdx := bar_index - 1
     array.push(fHList, high[1]), array.push(fHIdxList, bar_index - 1)
+    if array.size(fHList) > 30
+        array.shift(fHList), array.shift(fHIdxList)
     addFrac(bar_index - 1, high[1], "▾", color.new(cBear, 20))
 if isSwL
     initL := low[1], initLIdx := bar_index - 1
     array.push(fLList, low[1]), array.push(fLIdxList, bar_index - 1)
+    if array.size(fLList) > 30
+        array.shift(fLList), array.shift(fLIdxList)
     addFrac(bar_index - 1, low[1], "▴", color.new(cBull, 20))
 
 if trend == 0 and not na(initH) and not na(initL) and initH > initL
@@ -220,36 +278,146 @@ else if trend == -1
     else
         updateActiveDR(drStart, drH, drL, false)
 
-// 4. Ордер-блоки после снятия 3-свечного фрактала в Discount / Premium
-if showOB and not na(drH) and not na(drL) and hasFrac
+// 4. Ордер-блоки по логике серии противоположных свечей (из референса) в зоне Discount / Premium
+if showOB and not na(drH) and not na(drL) and drH > drL
     eq = (drH + drL) / 2.0
-    bool sweptL = false
-    if array.size(fLList) > 0
-        for i = array.size(fLList) - 1 to math.max(0, array.size(fLList) - 15)
-            if array.get(fLIdxList, i) < bar_index - 1 and low[1] < array.get(fLList, i) and low[2] >= array.get(fLList, i)
-                sweptL := true
+    
+    // Бычий OB: цена была в Discount (<= 0.5), текущая бычья свеча перекрывает последнюю медвежью свечу/серию, снявшую фрактал или FVG
+    if trend == 1 and close > open
+        int kFound = na
+        for k = 1 to 6
+            if close[k] < open[k]
+                kFound := k
                 break
-    bool sweptH = false
-    if array.size(fHList) > 0
-        for i = array.size(fHList) - 1 to math.max(0, array.size(fHList) - 15)
-            if array.get(fHIdxList, i) < bar_index - 1 and high[1] > array.get(fHList, i) and high[2] <= array.get(fHList, i)
-                sweptH := true
+        if not na(kFound) and close > high[kFound] and close[1] <= high[kFound]
+            float obTop = high[kFound]
+            float obBot = low[kFound]
+            int   obX   = bar_index - kFound
+            if obMode == "Серия свечей"
+                for m = 1 to 3
+                    if close[kFound + m] < open[kFound + m]
+                        obTop := math.max(obTop, high[kFound + m])
+                        obBot := math.min(obBot, low[kFound + m])
+                        obX   := bar_index - (kFound + m)
+                    else
+                        break
+            bool inDiscount = obTop <= eq
+            bool hasTrig = false
+            if array.size(fLList) > 0
+                for i = array.size(fLList) - 1 to math.max(0, array.size(fLList) - 15)
+                    if array.get(fLIdxList, i) < obX and obBot < array.get(fLList, i)
+                        hasTrig := true
+                        break
+            if not hasTrig and array.size(fvgB) > 0
+                for i = array.size(fvgB) - 1 to 0
+                    b = array.get(fvgB, i)
+                    if array.get(fvgDir, i) and box.get_left(b) < obX and obBot <= box.get_top(b) and obTop >= box.get_bottom(b)
+                        hasTrig := true
+                        break
+            if inDiscount and hasTrig
+                array.push(obB, box.new(obX, obTop, bar_index + 6, obBot, border_color=cBull, bgcolor=color.new(cBull, 75), text="OB", text_color=cBull, text_size=size.tiny))
+                array.push(obDir, true)
+                float bullEnt = entryMode == "По рынку (Close)" ? close : (obTop + obBot) / 2.0
+                drawTradeSetup(bar_index, bar_index + 6, bullEnt, obBot, drH, true)
+                if ((drH - bullEnt) / math.max(1e-10, bullEnt - obBot)) >= minRR
+                    lastTradeDrStart := drStart
+
+    // Медвежий OB: цена была в Premium (>= 0.5), текущая медвежья свеча перекрывает последнюю бычью свечу/серию
+    if trend == -1 and close < open
+        int kFound = na
+        for k = 1 to 6
+            if close[k] > open[k]
+                kFound := k
                 break
+        if not na(kFound) and close < low[kFound] and close[1] >= low[kFound]
+            float obTop = high[kFound]
+            float obBot = low[kFound]
+            int   obX   = bar_index - kFound
+            if obMode == "Серия свечей"
+                for m = 1 to 3
+                    if close[kFound + m] > open[kFound + m]
+                        obTop := math.max(obTop, high[kFound + m])
+                        obBot := math.min(obBot, low[kFound + m])
+                        obX   := bar_index - (kFound + m)
+                    else
+                        break
+            bool inPremium = obBot >= eq
+            bool hasTrig = false
+            if array.size(fHList) > 0
+                for i = array.size(fHList) - 1 to math.max(0, array.size(fHList) - 15)
+                    if array.get(fHIdxList, i) < obX and obTop > array.get(fHList, i)
+                        hasTrig := true
+                        break
+            if not hasTrig and array.size(fvgB) > 0
+                for i = array.size(fvgB) - 1 to 0
+                    b = array.get(fvgB, i)
+                    if not array.get(fvgDir, i) and box.get_left(b) < obX and obTop >= box.get_bottom(b) and obBot <= box.get_top(b)
+                        hasTrig := true
+                        break
+            if inPremium and hasTrig
+                array.push(obB, box.new(obX, obTop, bar_index + 6, obBot, border_color=cBear, bgcolor=color.new(cBear, 75), text="OB", text_color=cBear, text_size=size.tiny))
+                array.push(obDir, false)
+                float bearEnt = entryMode == "По рынку (Close)" ? close : (obTop + obBot) / 2.0
+                drawTradeSetup(bar_index, bar_index + 6, bearEnt, obTop, drL, false)
+                if ((bearEnt - drL) / math.max(1e-10, obTop - bearEnt)) >= minRR
+                    lastTradeDrStart := drStart
 
-    if trend == 1 and low[1] <= eq and sweptL and close > high[1]
-        array.push(obB, box.new(bar_index - 1, high[1], bar_index + 6, low[1], border_color=cBull, bgcolor=color.new(cBull, 75), text="OB", text_color=cBull, text_size=size.tiny))
-        array.push(obDir, true)
-    if trend == -1 and high[1] >= eq and sweptH and close < low[1]
-        array.push(obB, box.new(bar_index - 1, high[1], bar_index + 6, low[1], border_color=cBear, bgcolor=color.new(cBear, 75), text="OB", text_color=cBear, text_size=size.tiny))
-        array.push(obDir, false)
+if array.size(obB) > maxDRs
+    box.delete(array.shift(obB))
+    array.shift(obDir)
 
-if array.size(obB) > 0
-    for i = array.size(obB) - 1 to 0
-        b = array.get(obB, i), isB = array.get(obDir, i)
-        if (isB and close < box.get_bottom(b)) or (not isB and close > box.get_top(b)) or (bar_index - box.get_left(b) > 25)
-            box.delete(array.remove(obB, i))
-            array.remove(obDir, i)
 
+// Сопровождение лимитного ордера и контурных прямоугольников позиции
+if array.size(entLines) > 0
+    for i = 0 to array.size(entLines) - 1
+        if array.get(tradeOpen, i)
+            line  lEnt   = array.get(entLines, i)
+            box   bTp    = array.get(tpBoxes, i)
+            box   bSl    = array.get(slBoxes, i)
+            bool  isL    = array.get(tradeLong, i)
+            float entP   = line.get_y1(lEnt)
+            float tpP    = array.get(tradeTpVal, i)
+            float slP    = array.get(tradeSlVal, i)
+            bool  filled = array.get(tradeFilled, i)
+
+            int curRight = bar_index + 2
+            line.set_x2(lEnt, curRight)
+            box.set_right(bTp, curRight)
+            box.set_right(bSl, curRight)
+            label.set_x(array.get(entLbs, i), curRight)
+            label.set_x(array.get(tpLbs, i), curRight)
+            label.set_x(array.get(slLbs, i), curRight)
+
+            if not filled and bar_index > line.get_x1(lEnt)
+                bool touchedEnt = isL ? (low <= entP and high >= entP) : (high >= entP and low <= entP)
+                if touchedEnt
+                    filled := true
+                    array.set(tradeFilled, i, true)
+                    string inTxt = showDebug ? "● IN (" + fmtTime(time) + ")" : "● IN"
+                    label.new(bar_index, entP, inTxt, style=label.style_label_down, color=color.new(#131722, 10), textcolor=color.aqua, size=size.tiny)
+                    label.set_text(array.get(entLbs, i), (isL ? "LONG" : "SHORT") + " Entry [IN]")
+
+            bool reachedTp = bar_index > line.get_x1(lEnt) and (isL ? high >= tpP : low <= tpP)
+            bool reachedSl = bar_index > line.get_x1(lEnt) and (isL ? low <= slP : high >= slP)
+
+            if reachedTp or reachedSl
+                array.set(tradeOpen, i, false)
+                int finalX = math.max(bar_index, line.get_x1(lEnt) + 4)
+                line.set_x2(lEnt, finalX)
+                box.set_right(bTp, finalX)
+                box.set_right(bSl, finalX)
+                label.set_x(array.get(entLbs, i), finalX)
+                label.set_x(array.get(tpLbs, i), finalX)
+                label.set_x(array.get(slLbs, i), finalX)
+                if not filled
+                    box.set_border_style(bTp, line.style_dotted)
+                    box.set_border_style(bSl, line.style_dotted)
+                    label.set_text(array.get(entLbs, i), (isL ? "LONG" : "SHORT") + " MISSED")
+                    label.set_textcolor(array.get(entLbs, i), color.gray)
+                else if reachedTp
+                    label.set_text(array.get(tpLbs, i), label.get_text(array.get(tpLbs, i)) + " ✓")
+                else
+                    label.set_text(array.get(slLbs, i), "SL (-1R) ✗")
 
 // 5. Debug-таблица состояния стратегии
 getTablePos(string posStr) =>
@@ -307,3 +475,22 @@ if showDebug and barstate.islast
     string curStartTxt = (showDebug and array.size(drStartLbs) > 0) ? label.get_text(array.last(drStartLbs)) : "-"
     table.cell(dbgTbl, 0, 8, "Старт текущего DR:", text_color=color.silver, text_size=size.tiny, text_halign=text.align_left)
     table.cell(dbgTbl, 1, 8, curStartTxt, text_color=color.white, text_size=size.tiny, text_halign=text.align_right)
+
+
+// 6. Отрисовка статичного лимитного входа 1.6R для текущего диапазона
+if showStaticR and not na(drH) and not na(drL) and drH > drL
+    float entry16 = trend == 1 ? (drH + 1.6 * drL) / 2.6 : (drL + 1.6 * drH) / 2.6
+    int xStart = math.max(drStart, bar_index - 350)
+    if na(staticLn)
+        staticLn := line.new(xStart, entry16, bar_index + 4, entry16, color=color.aqua, style=line.style_dashed, width=1)
+        staticLb := label.new(bar_index + 4, entry16, "1.6R Limit (" + str.tostring(entry16, format.mintick) + ")", style=label.style_label_left, color=color.new(#131722, 15), textcolor=color.aqua, size=size.tiny)
+    else
+        line.set_xy1(staticLn, xStart, entry16)
+        line.set_xy2(staticLn, bar_index + 4, entry16)
+        label.set_xy(staticLb, bar_index + 4, entry16)
+        label.set_text(staticLb, "1.6R Limit (" + str.tostring(entry16, format.mintick) + ")")
+else if not na(staticLn)
+    line.delete(staticLn)
+    label.delete(staticLb)
+    staticLn := na
+    staticLb := na
