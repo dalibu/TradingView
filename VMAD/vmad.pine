@@ -6,6 +6,7 @@ indicator("DR & OB (by VMAD)", shorttitle="[ArtiShock] DR & OB", overlay=true, m
 
 showDR      = input.bool(true, "Показывать Dealing Range и 0.5")
 showBOS     = input.bool(true, "Показывать BOS и MSS")
+showFrac    = input.bool(true, "Показывать 3-свечные фракталы")
 showTrigger = input.bool(true, "Показывать точку старта отката (✓)")
 showFVG     = input.bool(true, "Показывать активные FVG")
 showOB      = input.bool(true, "Показывать валидные Ордер-блоки")
@@ -14,15 +15,20 @@ maxDRs      = input.int(4, "Количество диапазонов на гр�
 cBull = color.new(#089981, 0)
 cBear = color.new(#f23645, 0)
 
-var int   trend     = 0
-var float drH       = na
-var float drL       = na
-var int   drStart   = na
-var int   drPeakIdx = na
-var float pbLow     = na
-var int   pbLowIdx  = na
-var float pbHigh    = na
-var int   pbHighIdx = na
+var int   trend      = 0
+var float drH        = na
+var float drL        = na
+var int   drStart    = na
+var int   drPeakIdx  = na
+var bool  hasFrac    = false
+var bool  rebalanced = false
+var float pbLow      = na
+var int   pbLowIdx   = na
+var float pbHigh     = na
+var int   pbHighIdx  = na
+var label[] fracLbs  = array.new_label()
+var float[] fHList   = array.new_float(), var int[] fHIdxList = array.new_int()
+var float[] fLList   = array.new_float(), var int[] fLIdxList = array.new_int()
 
 var box[]  drBoxes = array.new_box()
 var line[] eqLines = array.new_line()
@@ -78,89 +84,140 @@ if array.size(fvgB) > 0
         else
             box.set_right(b, bar_index)
 
-// 2. Инициализация по первым свингам
+// 2. Детектор 3-свечных фракталов и инициализация
 isSwH = high[1] > high[2] and high[1] > high[0]
 isSwL = low[1] < low[2] and low[1] < low[0]
 var float initH = na, var float initL = na, var int initHIdx = na, var int initLIdx = na
+
+addFrac(int x, float y, string txt, color col) =>
+    if showFrac
+        l = label.new(x, y, txt, style=label.style_none, textcolor=col, size=size.tiny)
+        array.push(fracLbs, l)
+        if array.size(fracLbs) > 80
+            label.delete(array.shift(fracLbs))
+
 if isSwH
     initH := high[1], initHIdx := bar_index - 1
+    array.push(fHList, high[1]), array.push(fHIdxList, bar_index - 1)
+    addFrac(bar_index - 1, high[1], "▾", color.new(cBear, 20))
 if isSwL
     initL := low[1], initLIdx := bar_index - 1
+    array.push(fLList, low[1]), array.push(fLIdxList, bar_index - 1)
+    addFrac(bar_index - 1, low[1], "▴", color.new(cBull, 20))
 
-if trend == 0 and not na(initH) and not na(initL)
+if trend == 0 and not na(initH) and not na(initL) and initH > initL
     if close > initH
         drawStruct(initHIdx, bar_index, initH, "MSS", cBull, true)
         trend := 1, drL := initL, drH := high, drStart := initLIdx, drPeakIdx := bar_index
-        pbLow := high, pbLowIdx := bar_index
+        hasFrac := false, rebalanced := false, pbLow := high, pbLowIdx := bar_index, pbHigh := high, pbHighIdx := bar_index
         updateActiveDR(drStart, drH, drL, true)
     else if close < initL
         drawStruct(initLIdx, bar_index, initL, "MSS", cBear, true)
         trend := -1, drH := initH, drL := low, drStart := initHIdx, drPeakIdx := bar_index
-        pbHigh := low, pbHighIdx := bar_index
+        hasFrac := false, rebalanced := false, pbHigh := low, pbHighIdx := bar_index, pbLow := low, pbLowIdx := bar_index
         updateActiveDR(drStart, drH, drL, true)
 
-// 3. Основная логика ступенек диапазона (без застреваний на любом ТФ)
+// 3. Основная логика диапазонов (BOS только после 3-свечного фрактала отката — без зависаний)
 if trend == 1
-    if na(pbLow) or low <= pbLow
+    // Запоминаем подтверждённый 3-свечной фрактал на откате
+    if isSwL and bar_index - 1 > drPeakIdx
+        hasFrac := true
+        if na(pbLow) or low[1] <= pbLow
+            pbLow := low[1], pbLowIdx := bar_index - 1
+    else if low < pbLow
         pbLow := low, pbLowIdx := bar_index
+
     if na(pbHigh) or high >= pbHigh
         pbHigh := high, pbHighIdx := bar_index
 
+    // Слом структуры вниз (MSS)
     if close < drL
         closeCurrentDR()
         drawStruct(drStart, bar_index, drL, "MSS", cBear, true)
-        trend := -1, drH := pbHigh, drL := low, drStart := pbHighIdx, drPeakIdx := bar_index
-        pbHigh := low, pbHighIdx := bar_index, pbLow := high, pbLowIdx := bar_index
+        trend := -1, drH := pbHigh, drL := low, drStart := drPeakIdx, drPeakIdx := bar_index
+        hasFrac := false, pbHigh := low, pbHighIdx := bar_index, pbLow := low, pbLowIdx := bar_index
         updateActiveDR(drStart, drH, drL, true)
+    // Перебитие вершины телом (BOS) -> срабатывает, как только был 3-свечной фрактал отката
     else if close > drH
-        closeCurrentDR()
-        drawStruct(drPeakIdx, bar_index, drH, "BOS", cBull, false)
-        if showTrigger
-            label.new(pbLowIdx, pbLow, "✓", style=label.style_label_up, color=color.new(color.black, 100), textcolor=cBull, size=size.small)
-        drL := pbLow, drH := high, drStart := pbLowIdx, drPeakIdx := bar_index
-        pbLow := high, pbLowIdx := bar_index, pbHigh := high, pbHighIdx := bar_index
-        updateActiveDR(drStart, drH, drL, true)
+        if hasFrac and pbLow < drH
+            closeCurrentDR()
+            drawStruct(drPeakIdx, bar_index, drH, "BOS", cBull, false)
+            if showTrigger
+                label.new(pbLowIdx, pbLow, "✓", style=label.style_label_up, color=color.new(color.black, 100), textcolor=cBull, size=size.small)
+            drL := pbLow, drH := high, drStart := pbLowIdx, drPeakIdx := bar_index
+            hasFrac := false, pbLow := high, pbLowIdx := bar_index, pbHigh := high, pbHighIdx := bar_index
+            updateActiveDR(drStart, drH, drL, true)
+        else
+            // Безоткатное продолжение импульса -> просто тянем потолок, не плодя BOS на каждой свече
+            drH := high, drPeakIdx := bar_index, pbLow := high, pbLowIdx := bar_index
+            updateActiveDR(drStart, drH, drL, false)
+    // Расширение фитилём
     else if high > drH
         drH := high, drPeakIdx := bar_index
-        pbLow := high, pbLowIdx := bar_index
         updateActiveDR(drStart, drH, drL, false)
     else
         updateActiveDR(drStart, drH, drL, false)
 
 else if trend == -1
-    if na(pbHigh) or high >= pbHigh
+    // Запоминаем подтверждённый 3-свечной фрактал на откате вверх
+    if isSwH and bar_index - 1 > drPeakIdx
+        hasFrac := true
+        if na(pbHigh) or high[1] >= pbHigh
+            pbHigh := high[1], pbHighIdx := bar_index - 1
+    else if high > pbHigh
         pbHigh := high, pbHighIdx := bar_index
+
     if na(pbLow) or low <= pbLow
         pbLow := low, pbLowIdx := bar_index
 
+    // Слом структуры вверх (MSS)
     if close > drH
         closeCurrentDR()
         drawStruct(drStart, bar_index, drH, "MSS", cBull, true)
-        trend := 1, drL := pbLow, drH := high, drStart := pbLowIdx, drPeakIdx := bar_index
-        pbLow := high, pbLowIdx := bar_index, pbHigh := low, pbHighIdx := bar_index
+        trend := 1, drL := pbLow, drH := high, drStart := drPeakIdx, drPeakIdx := bar_index
+        hasFrac := false, pbLow := high, pbLowIdx := bar_index, pbHigh := high, pbHighIdx := bar_index
         updateActiveDR(drStart, drH, drL, true)
+    // Перебитие дна телом (BOS) -> срабатывает, как только был 3-свечной фрактал отката
     else if close < drL
-        closeCurrentDR()
-        drawStruct(drPeakIdx, bar_index, drL, "BOS", cBear, false)
-        if showTrigger
-            label.new(pbHighIdx, pbHigh, "✓", style=label.style_label_down, color=color.new(color.black, 100), textcolor=cBear, size=size.small)
-        drH := pbHigh, drL := low, drStart := pbHighIdx, drPeakIdx := bar_index
-        pbHigh := low, pbHighIdx := bar_index, pbLow := low, pbLowIdx := bar_index
-        updateActiveDR(drStart, drH, drL, true)
+        if hasFrac and pbHigh > drL
+            closeCurrentDR()
+            drawStruct(drPeakIdx, bar_index, drL, "BOS", cBear, false)
+            if showTrigger
+                label.new(pbHighIdx, pbHigh, "✓", style=label.style_label_down, color=color.new(color.black, 100), textcolor=cBear, size=size.small)
+            drH := pbHigh, drL := low, drStart := pbHighIdx, drPeakIdx := bar_index
+            hasFrac := false, pbHigh := low, pbHighIdx := bar_index, pbLow := low, pbLowIdx := bar_index
+            updateActiveDR(drStart, drH, drL, true)
+        else
+            // Безоткатное падение -> просто тянем пол, не плодя BOS на каждой свече
+            drL := low, drPeakIdx := bar_index, pbHigh := low, pbHighIdx := bar_index
+            updateActiveDR(drStart, drH, drL, false)
+    // Расширение фитилём
     else if low < drL
         drL := low, drPeakIdx := bar_index
-        pbHigh := low, pbHighIdx := bar_index
         updateActiveDR(drStart, drH, drL, false)
     else
         updateActiveDR(drStart, drH, drL, false)
 
-// 4. Ордер-блоки в Discount / Premium текущего диапазона
-if showOB and not na(drH) and not na(drL)
+// 4. Ордер-блоки после снятия 3-свечного фрактала в Discount / Premium
+if showOB and not na(drH) and not na(drL) and hasFrac
     eq = (drH + drL) / 2.0
-    if trend == 1 and low[1] <= eq and low[1] < low[2] and close > high[1]
+    bool sweptL = false
+    if array.size(fLList) > 0
+        for i = array.size(fLList) - 1 to math.max(0, array.size(fLList) - 15)
+            if array.get(fLIdxList, i) < bar_index - 1 and low[1] < array.get(fLList, i) and low[2] >= array.get(fLList, i)
+                sweptL := true
+                break
+    bool sweptH = false
+    if array.size(fHList) > 0
+        for i = array.size(fHList) - 1 to math.max(0, array.size(fHList) - 15)
+            if array.get(fHIdxList, i) < bar_index - 1 and high[1] > array.get(fHList, i) and high[2] <= array.get(fHList, i)
+                sweptH := true
+                break
+
+    if trend == 1 and low[1] <= eq and sweptL and close > high[1]
         array.push(obB, box.new(bar_index - 1, high[1], bar_index + 6, low[1], border_color=cBull, bgcolor=color.new(cBull, 75), text="OB", text_color=cBull, text_size=size.tiny))
         array.push(obDir, true)
-    if trend == -1 and high[1] >= eq and high[1] > high[2] and close < low[1]
+    if trend == -1 and high[1] >= eq and sweptH and close < low[1]
         array.push(obB, box.new(bar_index - 1, high[1], bar_index + 6, low[1], border_color=cBear, bgcolor=color.new(cBear, 75), text="OB", text_color=cBear, text_size=size.tiny))
         array.push(obDir, false)
 
