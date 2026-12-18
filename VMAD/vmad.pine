@@ -160,6 +160,36 @@ if array.size(fvgB) > 0
         else
             box.set_right(b, bar_index)
 
+isBullLiqSwept(float testLow, int testIdx) =>
+    bool ok = false
+    if array.size(fLList) > 0
+        for i = array.size(fLList) - 1 to math.max(0, array.size(fLList) - 20)
+            if array.get(fLIdxList, i) < testIdx and testLow < array.get(fLList, i)
+                ok := true
+                break
+    if not ok and array.size(fvgB) > 0
+        for i = array.size(fvgB) - 1 to 0
+            b = array.get(fvgB, i)
+            if array.get(fvgDir, i) and box.get_left(b) < testIdx and testLow <= box.get_top(b)
+                ok := true
+                break
+    ok
+
+isBearLiqSwept(float testHigh, int testIdx) =>
+    bool ok = false
+    if array.size(fHList) > 0
+        for i = array.size(fHList) - 1 to math.max(0, array.size(fHList) - 20)
+            if array.get(fHIdxList, i) < testIdx and testHigh > array.get(fHList, i)
+                ok := true
+                break
+    if not ok and array.size(fvgB) > 0
+        for i = array.size(fvgB) - 1 to 0
+            b = array.get(fvgB, i)
+            if not array.get(fvgDir, i) and box.get_left(b) < testIdx and testHigh >= box.get_bottom(b)
+                ok := true
+                break
+    ok
+
 // 2. Детектор 3-свечных фракталов и инициализация
 isSwH = high[1] > high[2] and high[1] > high[0]
 isSwL = low[1] < low[2] and low[1] < low[0]
@@ -189,33 +219,38 @@ if trend == 0 and not na(initH) and not na(initL) and initH > initL
     if close > initH
         drawStruct(initHIdx, bar_index, initH, "MSS", cBull, true)
         trend := 1, drL := initL, drH := high, drStart := initLIdx, drPeakIdx := bar_index
-        hasFrac := false, rebalanced := false, pbLow := high, pbLowIdx := bar_index, pbHigh := high, pbHighIdx := bar_index
+        hasFrac := false, rebalanced := false, rebalanced := false, pbLow := high, pbLowIdx := bar_index, pbHigh := high, pbHighIdx := bar_index
         updateActiveDR(drStart, drH, drL, true)
     else if close < initL
         drawStruct(initLIdx, bar_index, initL, "MSS", cBear, true)
         trend := -1, drH := initH, drL := low, drStart := initHIdx, drPeakIdx := bar_index
-        hasFrac := false, rebalanced := false, pbHigh := low, pbHighIdx := bar_index, pbLow := low, pbLowIdx := bar_index
+        hasFrac := false, rebalanced := false, rebalanced := false, pbHigh := low, pbHighIdx := bar_index, pbLow := low, pbLowIdx := bar_index
         updateActiveDR(drStart, drH, drL, true)
 
 // 3. Основная логика диапазонов (BOS только после 3-свечного фрактала отката — без зависаний)
 if trend == 1
-    // Запоминаем подтверждённый 3-свечной фрактал на откате
-    if isSwL and bar_index - 1 > drPeakIdx
+    eq = (drH + drL) / 2.0
+    if low <= eq and bar_index > drPeakIdx
+        rebalanced := true
+
+    if isSwL and bar_index - 1 > drPeakIdx and isBullLiqSwept(low[1], bar_index - 1)
         hasFrac := true
-        if na(pbLow) or low[1] <= pbLow
+        if na(pbLow) or low[1] <= pbLow or (bar_index - pbLowIdx > 12 and high > (drH + pbLow) / 2.0)
             pbLow := low[1], pbLowIdx := bar_index - 1
-    else if low < pbLow
+    else if hasFrac and low < pbLow
         pbLow := low, pbLowIdx := bar_index
 
     if na(pbHigh) or high >= pbHigh
         pbHigh := high, pbHighIdx := bar_index
 
-    // Слом структуры вниз (MSS) -> старт строго от локального пика текущего диапазона (drH)
-    if close < drL
+    bool internalMssDown = hasFrac and rebalanced and not na(pbLow) and close < pbLow
+    if close < drL or internalMssDown
         closeCurrentDR()
-        drawStruct(drStart, bar_index, drL, "MSS", cBear, true)
+        float mssY = internalMssDown and close >= drL ? pbLow : drL
+        int   mssX = internalMssDown and close >= drL ? pbLowIdx : drStart
+        drawStruct(mssX, bar_index, mssY, "MSS", cBear, true)
         trend := -1, drL := low, drStart := drPeakIdx, drPeakIdx := bar_index
-        hasFrac := false, pbHigh := low, pbHighIdx := bar_index, pbLow := low, pbLowIdx := bar_index
+        hasFrac := false, rebalanced := false, pbHigh := low, pbHighIdx := bar_index, pbLow := low, pbLowIdx := bar_index
         updateActiveDR(drStart, drH, drL, true)
     // Перебитие вершины телом (BOS) -> срабатывает, как только был 3-свечной фрактал отката
     else if close > drH
@@ -225,7 +260,7 @@ if trend == 1
             if showTrigger
                 label.new(pbLowIdx, pbLow, "✓", style=label.style_label_up, color=color.new(color.black, 100), textcolor=cBull, size=size.small)
             drL := pbLow, drH := high, drStart := pbLowIdx, drPeakIdx := bar_index
-            hasFrac := false, pbLow := high, pbLowIdx := bar_index, pbHigh := high, pbHighIdx := bar_index
+            hasFrac := false, rebalanced := false, pbLow := high, pbLowIdx := bar_index, pbHigh := high, pbHighIdx := bar_index
             updateActiveDR(drStart, drH, drL, true)
         else
             // Безоткатное продолжение импульса -> просто тянем потолок, не плодя BOS на каждой свече
@@ -239,23 +274,28 @@ if trend == 1
         updateActiveDR(drStart, drH, drL, false)
 
 else if trend == -1
-    // Запоминаем подтверждённый 3-свечной фрактал на откате вверх
-    if isSwH and bar_index - 1 > drPeakIdx
+    eq = (drH + drL) / 2.0
+    if high >= eq and bar_index > drPeakIdx
+        rebalanced := true
+
+    if isSwH and bar_index - 1 > drPeakIdx and isBearLiqSwept(high[1], bar_index - 1)
         hasFrac := true
-        if na(pbHigh) or high[1] >= pbHigh
+        if na(pbHigh) or high[1] >= pbHigh or (bar_index - pbHighIdx > 12 and low < (drL + pbHigh) / 2.0)
             pbHigh := high[1], pbHighIdx := bar_index - 1
-    else if high > pbHigh
+    else if hasFrac and high > pbHigh
         pbHigh := high, pbHighIdx := bar_index
 
     if na(pbLow) or low <= pbLow
         pbLow := low, pbLowIdx := bar_index
 
-    // Слом структуры вверх (MSS) -> старт строго от локального дна текущего диапазона (drL)
-    if close > drH
+    bool internalMssUp = hasFrac and rebalanced and not na(pbHigh) and close > pbHigh
+    if close > drH or internalMssUp
         closeCurrentDR()
-        drawStruct(drStart, bar_index, drH, "MSS", cBull, true)
+        float mssY = internalMssUp and close <= drH ? pbHigh : drH
+        int   mssX = internalMssUp and close <= drH ? pbHighIdx : drStart
+        drawStruct(mssX, bar_index, mssY, "MSS", cBull, true)
         trend := 1, drH := high, drStart := drPeakIdx, drPeakIdx := bar_index
-        hasFrac := false, pbLow := high, pbLowIdx := bar_index, pbHigh := high, pbHighIdx := bar_index
+        hasFrac := false, rebalanced := false, pbLow := high, pbLowIdx := bar_index, pbHigh := high, pbHighIdx := bar_index
         updateActiveDR(drStart, drH, drL, true)
     // Перебитие дна телом (BOS) -> срабатывает, как только был 3-свечной фрактал отката
     else if close < drL
@@ -265,7 +305,7 @@ else if trend == -1
             if showTrigger
                 label.new(pbHighIdx, pbHigh, "✓", style=label.style_label_down, color=color.new(color.black, 100), textcolor=cBear, size=size.small)
             drH := pbHigh, drL := low, drStart := pbHighIdx, drPeakIdx := bar_index
-            hasFrac := false, pbHigh := low, pbHighIdx := bar_index, pbLow := low, pbLowIdx := bar_index
+            hasFrac := false, rebalanced := false, pbHigh := low, pbHighIdx := bar_index, pbLow := low, pbLowIdx := bar_index
             updateActiveDR(drStart, drH, drL, true)
         else
             // Безоткатное падение -> просто тянем пол, не плодя BOS на каждой свече
@@ -318,9 +358,10 @@ if showOB and not na(drH) and not na(drL) and drH > drL
                 array.push(obB, box.new(obX, obTop, bar_index + 6, obBot, border_color=cBull, bgcolor=color.new(cBull, 75), text="OB", text_color=cBull, text_size=size.tiny))
                 array.push(obDir, true)
                 float bullEnt = entryMode == "По рынку (Close)" ? close : (obTop + obBot) / 2.0
-                drawTradeSetup(bar_index, bar_index + 6, bullEnt, obBot, drH, true)
-                if ((drH - bullEnt) / math.max(1e-10, bullEnt - obBot)) >= minRR
-                    lastTradeDrStart := drStart
+                if entryMode == "По рынку (Close)" or bullEnt < close
+                    drawTradeSetup(bar_index, bar_index + 6, bullEnt, obBot, drH, true)
+                    if ((drH - bullEnt) / math.max(1e-10, bullEnt - obBot)) >= minRR
+                        lastTradeDrStart := drStart
 
     // Медвежий OB: цена была в Premium (>= 0.5), текущая медвежья свеча перекрывает последнюю бычью свечу/серию
     if trend == -1 and close < open
@@ -358,9 +399,10 @@ if showOB and not na(drH) and not na(drL) and drH > drL
                 array.push(obB, box.new(obX, obTop, bar_index + 6, obBot, border_color=cBear, bgcolor=color.new(cBear, 75), text="OB", text_color=cBear, text_size=size.tiny))
                 array.push(obDir, false)
                 float bearEnt = entryMode == "По рынку (Close)" ? close : (obTop + obBot) / 2.0
-                drawTradeSetup(bar_index, bar_index + 6, bearEnt, obTop, drL, false)
-                if ((bearEnt - drL) / math.max(1e-10, obTop - bearEnt)) >= minRR
-                    lastTradeDrStart := drStart
+                if entryMode == "По рынку (Close)" or bearEnt > close
+                    drawTradeSetup(bar_index, bar_index + 6, bearEnt, obTop, drL, false)
+                    if ((bearEnt - drL) / math.max(1e-10, obTop - bearEnt)) >= minRR
+                        lastTradeDrStart := drStart
 
 if array.size(obB) > maxDRs
     box.delete(array.shift(obB))
