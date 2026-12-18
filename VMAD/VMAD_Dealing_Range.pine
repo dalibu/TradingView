@@ -1,0 +1,539 @@
+//@version=5
+// ═══════════════════════════════════════════════════════════════════════════
+//  VMAD · Dealing Range (обучающий индикатор по методичке «Dealing Range · 01»)
+//
+//  ЛОГИКА (по методичке):
+//   1. Свип      — цена снимает ликвидность за предыдущим фракталом (граница-БАЗА).
+//   2. Импульс   — движение от свипа, на откате снова свип локального экстремума.
+//   3. Перебитие — закрытие телом за предыдущей вершиной (лонг) / впадиной (шорт).
+//                  До этого свип — только кандидат. После — рождается DR.
+//   4. DR        — база (свип) + цель (новый экстремум-фрактал). 0.5 делит на
+//                  Premium (сверху) и Discount (снизу).
+//   5. Ребаланс  — цена вернулась внутрь и коснулась 0.5 (граница-цель = фрактал).
+//   6. Вход      — лонг только из Discount, шорт только из Premium.
+//        Метод 1: ордер-блок внутри нужной половины.
+//        Метод 2: статичный лимит там, где до цели ровно 1.6R (стоп за базой).
+//   7. Жизнь DR  — фитиль за границей = граница переносится, 0.5 пересчитывается.
+//                  Тело за границей = DR история / сломан.
+//
+//  Наведите курсор на метки на графике — там объяснение каждого шага.
+//  Таблица справа — чек-лист «Перед каждым входом» в реальном времени.
+//  Учебный инструмент, не торговая рекомендация.
+// ═══════════════════════════════════════════════════════════════════════════
+indicator("VMAD · Dealing Range (обучающий)", shorttitle="VMAD DR", overlay=true, max_boxes_count=300, max_lines_count=300, max_labels_count=300)
+
+// ───────────────────────────── НАСТРОЙКИ ─────────────────────────────
+G1 = "1 · Построение диапазона"
+pLen      = input.int(3, "Фрактал: баров с каждой стороны", minval=1, maxval=15, group=G1, tooltip="Фрактал — локальный хай/лой, у которого слева и справа N баров с более слабым экстремумом. Больше N — меньше шума, но позже подтверждение. Для 4H обычно 2–3.")
+reqSweep  = input.bool(true, "Требовать свип ликвидности на базе", group=G1, tooltip="Правило методички: нет свипа — нет границы. База DR должна быть фракталом, который снял предыдущий фрактал. Если выключить, DR будут строиться и без свипа (в таблице это покажет ✘).")
+showLong  = input.bool(true, "Лонговые диапазоны", group=G1)
+showShort = input.bool(true, "Шортовые диапазоны", group=G1)
+
+G2 = "2 · Вход"
+methodIn  = input.string("Метод 2 · статичный лимит", "Метод входа", options=["Метод 1 · ордер-блок", "Метод 2 · статичный лимит"], group=G2, tooltip="Метод 1: после ребаланса ищем ордер-блок в нужной половине. Метод 2: лимитный ордер на уровне, где до цели ровно заданный RR.")
+rrIn      = input.float(1.6, "RR статичного входа (метод 2)", minval=0.5, step=0.1, group=G2, tooltip="По методичке 1.6. Вход ищется формулой: вход = (цель + RR × стоп) / (1 + RR). При стопе ровно на границе это ≈ 0.385 диапазона от базы.")
+bufIn     = input.float(0.1, "Буфер стопа за границей, в ATR(14)", minval=0.0, step=0.05, group=G2, tooltip="Стоп ставится ЗА границу диапазона. Небольшой буфер защищает от точного касания.")
+obStopIn  = input.string("За границу DR", "Стоп в методе 1", options=["За границу DR", "Под ордер-блок"], group=G2, tooltip="В тексте методички стоп — за границей диапазона; на схеме метода 1 — под ордер-блоком. Выберите вариант.")
+
+G3 = "3 · Оформление"
+showLabels = input.bool(true, "Метки шагов на графике", group=G3)
+showTips   = input.bool(true, "Подсказки при наведении на метки", group=G3)
+showTrade  = input.bool(true, "Линии входа / стопа / цели", group=G3)
+showTable  = input.bool(true, "Таблица-чеклист", group=G3)
+tblPos     = input.string("Справа вверху", "Положение таблицы", options=["Справа вверху", "Слева вверху", "Справа внизу", "Слева внизу"], group=G3)
+colPrem    = input.color(color.rgb(239, 83, 80), "Цвет Premium", group=G3)
+colDisc    = input.color(color.rgb(38, 166, 154), "Цвет Discount", group=G3)
+colEq      = input.color(color.rgb(120, 144, 255), "Цвет 0.5", group=G3)
+
+// ───────────────────────────── ТЕКСТЫ-ОБЪЯСНЕНИЯ ─────────────────────────────
+TIP_SWEEP  = "ШАГ 1 · СВИП\nЦена проколола предыдущий фрактал и сняла стопы за ним. За фракталами лежат стопы, в имбалансе — неисполненные ордера: там крупный участник набирает объём.\nЭто БАЗА диапазона. Нет свипа — нет границы."
+TIP_BREAK  = "ШАГ 3 · ПЕРЕБИТИЕ\nЦена закрылась телом за предыдущей вершиной (лонг) / впадиной (шорт). До этого момента свип был лишь кандидатом.\nТеперь DR существует: с одной стороны свип, с другой — новый экстремум. Середина — 0.5 (справедливая цена)."
+TIP_FRAC   = "ГРАНИЦА-ЦЕЛЬ ЗАФИКСИРОВАНА\nЭкстремум подтверждён фракталом. Обе границы теперь фракталы. Диапазон сформирован — можно ждать ребаланс.\nПока цель не зафиксирована фракталом, импульс ещё идёт и вход не ищем."
+TIP_REB    = "РЕБАЛАНС\nЦена вернулась внутрь DR и коснулась 0.5 — зоны максимальной конкуренции сторон. Это условие методички: DR ребалансирован, когда граница сформирована фракталом и цена взаимодействовала с 0.5.\nТеперь ждём реакцию из Discount (лонг) / Premium (шорт). У самой 0.5 не входим — там нет асимметрии."
+TIP_EXT    = "РАСШИРЕНИЕ ДИАПАЗОНА\nЦена вышла за границу ФИТИЛЁМ, тело осталось внутри. Переносим границу на фитиль, пересчитываем 0.5 и ждём повторный заход (ребаланс заново)."
+TIP_NEWDR  = "ТЕЛО ЗА ЦЕЛЬЮ = НОВЫЙ ДИАПАЗОН\nСвеча закрылась телом за границей-целью. Этот DR стал историей, даже если ребаланса не было («ребаланс бывает не всегда — не наша ситуация»).\nНовый DR построится после следующего отката со свипом и перебития."
+TIP_BROKE  = "ДИАПАЗОН СЛОМАН ТЕЛОМ\nЗакрытие телом за базой. Самая дорогая ошибка — ждать возврата в диапазон, который уже сломан телом."
+TIP_OB     = "ОРДЕР-БЛОК (метод 1)\nПосле ребаланса цена сняла внутреннюю ликвидность, и свеча закрылась телом за последней встречной свечой — эта свеча стала блоком. Вход лимитом от блока, внутри нужной половины DR."
+TIP_FILL   = "ВХОД\nЛимит исполнен. Лонг — из Discount, шорт — из Premium: там цена «дёшево/дорого» относительно середины и есть асимметрия риска к прибыли. Стоп — за границей DR, цель — противоположная граница."
+TIP_TP     = "ЦЕЛЬ ДОСТИГНУТА\nЦена дошла до противоположной границы диапазона — тейк по плану."
+TIP_SL     = "СТОП\nЦена ушла за границу диапазона и выбила стоп. Сценарий отменён. Нет «своей» ситуации — просто пропускаем."
+
+// ───────────────────────────── ПОМОЩНИКИ ─────────────────────────────
+cInfo = color.rgb(63, 81, 181)
+cGood = color.rgb(38, 166, 154)
+cBad  = color.rgb(239, 83, 80)
+cWarn = color.rgb(255, 152, 0)
+cWait = color.rgb(110, 110, 120)
+
+f_lbl(int x, float y, string txt, string tip, color c, bool below) =>
+    label.new(x, y, txt, color = c, style = below ? label.style_label_up : label.style_label_down, textcolor = color.white, size = size.small, tooltip = showTips ? tip : "")
+
+posVal = switch tblPos
+    "Справа вверху" => position.top_right
+    "Слева вверху"  => position.top_left
+    "Справа внизу"  => position.bottom_right
+    => position.bottom_left
+
+var table tbl = table.new(posVal, 2, 11, border_width = 1, border_color = color.new(color.gray, 70))
+
+f_cell(int c, int r, string t, color tc, color bg) =>
+    table.cell(tbl, c, r, t, text_color = tc, text_halign = text.align_left, text_size = size.small, bgcolor = bg)
+
+// ───────────────────────────── СОСТОЯНИЕ ─────────────────────────────
+atrV = ta.atr(14)
+ph   = ta.pivothigh(high, pLen, pLen)
+pl   = ta.pivotlow(low, pLen, pLen)
+isM1 = methodIn == "Метод 1 · ордер-блок"
+obUnder = obStopIn == "Под ордер-блок"
+
+// последние подтверждённые фракталы
+var float lastPH = na
+var float lastPL = na
+
+// кандидаты (свип был, перебития ещё нет)
+var float cL_low = na
+var float cL_lvl = na
+var int   cL_idx = na
+var bool  cL_sweep = false
+var float cL_runHi = na
+
+var float cS_high = na
+var float cS_lvl = na
+var int   cS_idx = na
+var bool  cS_sweep = false
+var float cS_runLo = na
+
+// активный DR: dir 1 = лонг, -1 = шорт. tgt — граница-цель, base — граница-база (свип)
+var int   dir = 0
+var float tgt = na
+var float base = na
+var int   drStart = na
+var bool  baseSweep = false
+var bool  tgtFr = false
+var bool  rebal = false
+var int   rebalBar = na
+var bool  filled = false
+var int   fillBar = na
+var float entryPx = na
+var float stopPend = na
+var float stopFix = na
+var bool  obFound = false
+var float obExt = na
+var string stTxt = "—"
+
+// последние встречные свечи (для ордер-блока)
+var float bearHi = na
+var float bearLo = na
+var float bearOp = na
+var int   bearIdx = na
+var float bullHi = na
+var float bullLo = na
+var float bullOp = na
+var int   bullIdx = na
+
+// графика текущего DR
+var box  bUp = na
+var box  bDn = na
+var line lnEq = na
+var line lnE = na
+var line lnS = na
+var line lnT = na
+var label lbE = na
+var label lbS = na
+var label lbT = na
+var bool tradeDrawn = false
+var int  trStart = na
+
+// события бара (для алертов)
+bool evNewL = false
+bool evNewS = false
+bool evRebal = false
+bool evFill = false
+bool evTP = false
+bool evSL = false
+bool evEnd = false
+
+// ───────────────────────────── 1. ФРАКТАЛЫ И КАНДИДАТЫ ─────────────────────────────
+float prevPH = lastPH
+float prevPL = lastPL
+
+if not na(cL_low)
+    cL_runHi := math.max(cL_runHi, high)
+    if close < cL_low
+        cL_low := na
+
+if not na(cS_high)
+    cS_runLo := math.min(cS_runLo, low)
+    if close > cS_high
+        cS_high := na
+
+// новый фрактал-лой: кандидат в лонговую базу
+if not na(pl)
+    bool swL = not na(prevPL) and pl < prevPL
+    if not na(prevPH) and (swL or not reqSweep)
+        cL_low := pl
+        cL_lvl := prevPH
+        cL_idx := bar_index - pLen
+        cL_sweep := swL
+        float mH = high
+        for i = 1 to pLen
+            mH := math.max(mH, high[i])
+        cL_runHi := mH
+
+// новый фрактал-хай: кандидат в шортовую базу
+if not na(ph)
+    bool swS = not na(prevPH) and ph > prevPH
+    if not na(prevPL) and (swS or not reqSweep)
+        cS_high := ph
+        cS_lvl := prevPL
+        cS_idx := bar_index - pLen
+        cS_sweep := swS
+        float mL = low
+        for i = 1 to pLen
+            mL := math.min(mL, low[i])
+        cS_runLo := mL
+
+if not na(ph)
+    lastPH := ph
+if not na(pl)
+    lastPL := pl
+
+// ───────────────────────────── 2. РОЖДЕНИЕ DR (ПЕРЕБИТИЕ) ─────────────────────────────
+bool trigL = showLong and not na(cL_low) and close > cL_lvl
+bool trigS = showShort and not na(cS_high) and close < cS_lvl
+bool newDR = false
+
+if (trigL or trigS) and (dir == 0 or not filled)
+    int nd = (trigL and trigS) ? (cL_idx > cS_idx ? 1 : -1) : (trigL ? 1 : -1)
+    newDR := true
+    dir := nd
+    if nd == 1
+        tgt := cL_runHi
+        base := cL_low
+        drStart := cL_idx
+        baseSweep := cL_sweep
+        tgtFr := lastPH == cL_runHi
+        cL_low := na
+    else
+        tgt := cS_runLo
+        base := cS_high
+        drStart := cS_idx
+        baseSweep := cS_sweep
+        tgtFr := lastPL == cS_runLo
+        cS_high := na
+    rebal := false
+    rebalBar := na
+    filled := false
+    fillBar := na
+    entryPx := na
+    stopPend := na
+    stopFix := na
+    obFound := false
+    obExt := na
+    tradeDrawn := false
+    evNewL := nd == 1
+    evNewS := nd == -1
+    stTxt := (nd == 1 ? "Лонговый" : "Шортовый") + " DR построен (перебитие)"
+
+    float hiN = math.max(tgt, base)
+    float loN = math.min(tgt, base)
+    float eqN0 = (tgt + base) / 2
+    bUp := box.new(drStart, hiN, bar_index, eqN0, border_color = color.new(colPrem, 70), bgcolor = color.new(colPrem, nd == -1 ? 82 : 93))
+    bDn := box.new(drStart, eqN0, bar_index, loN, border_color = color.new(colDisc, 70), bgcolor = color.new(colDisc, nd == 1 ? 82 : 93))
+    lnEq := line.new(drStart, eqN0, bar_index, eqN0, color = colEq, style = line.style_dashed, width = 1)
+    if showLabels
+        if baseSweep
+            f_lbl(drStart, base, "Свип", TIP_SWEEP, cInfo, nd == 1)
+        f_lbl(bar_index, nd == 1 ? high : low, "Перебитие → DR", TIP_BREAK, cInfo, nd == -1)
+
+// ───────────────────────────── 3. ЖИЗНЬ DR ─────────────────────────────
+bool endNow = false
+bool fracNow = false
+bool extNow = false
+bool rebalBefore = rebal
+float extY = na
+int dirSnap = dir
+
+if dir != 0 and not newDR
+    float eq = (tgt + base) / 2
+    float wB = dir == 1 ? low : high      // экстремум бара в сторону базы
+    float wT = dir == 1 ? high : low      // экстремум бара в сторону цели
+
+    // 3.1 исполнение лимита, выставленного на прошлом баре
+    if not filled and not na(entryPx) and dir * (entryPx - wB) >= 0
+        filled := true
+        fillBar := bar_index
+        stopFix := stopPend
+        evFill := true
+        stTxt := "Лимит исполнен @ " + str.tostring(entryPx, format.mintick)
+
+    if filled
+        // 3.2 сопровождение сделки
+        if dir * (stopFix - wB) >= 0
+            endNow := true
+            evSL := true
+            stTxt := "Стоп"
+        else if bar_index > fillBar and dir * (wT - tgt) >= 0
+            endNow := true
+            evTP := true
+            stTxt := "Цель достигнута"
+    else
+        // 3.3 база: тело ломает, фитиль расширяет
+        if dir * (base - close) > 0
+            endNow := true
+            stTxt := "DR сломан телом за базой"
+            if showLabels
+                f_lbl(bar_index, close, "DR сломан", TIP_BROKE, cBad, dir == 1)
+        else if dir * (base - wB) > 0
+            base := wB
+            rebal := false
+            baseSweep := true
+            stTxt := "База расширена фитилём"
+            if showLabels
+                f_lbl(bar_index, wB, "Расширение", TIP_EXT, cWarn, dir == 1)
+
+        // 3.4 ребаланс: касание 0.5 после фиксации цели фракталом
+        if not endNow and tgtFr and not rebal and dir * (eq - wB) >= 0
+            rebal := true
+            rebalBar := bar_index
+
+        // 3.5 граница-цель: формирование, расширение, перебитие телом
+        if not endNow
+            if not tgtFr
+                tgt := dir == 1 ? math.max(tgt, high) : math.min(tgt, low)
+                bool conf = dir == 1 ? (not na(ph) and ph == tgt) : (not na(pl) and pl == tgt)
+                if conf
+                    tgtFr := true
+                    fracNow := true
+                    float eqc = (tgt + base) / 2
+                    for i = 0 to pLen - 1
+                        float wbi = dir == 1 ? low[i] : high[i]
+                        if dir * (eqc - wbi) >= 0 and not rebal
+                            rebal := true
+                            rebalBar := bar_index - pLen
+                    stTxt := "Цель зафиксирована фракталом"
+            else
+                if dir * (close - tgt) > 0
+                    endNow := true
+                    stTxt := "Тело обновило экстремум — DR история"
+                    if showLabels
+                        f_lbl(bar_index, close, "Новый экстремум телом", TIP_NEWDR, cWarn, dir == -1)
+                else if dir * (wT - tgt) > 0
+                    tgt := wT
+                    tgtFr := false
+                    rebal := false
+                    extNow := true
+                    extY := wT
+                    stTxt := "Цель расширена фитилём"
+                    if showLabels
+                        f_lbl(bar_index, wT, "Расширение", TIP_EXT, cWarn, dir == -1)
+
+        // 3.6 метка фрактала-границы и ребаланса
+        if showLabels and fracNow
+            f_lbl(bar_index - pLen, tgt, "Граница (фрактал)", TIP_FRAC, cInfo, dir == -1)
+        if rebal and not rebalBefore
+            evRebal := true
+            stTxt := "Ребаланс: касание 0.5"
+            if showLabels
+                f_lbl(bar_index, wB, "Ребаланс 0.5", TIP_REB, cInfo, dir == 1)
+
+        // 3.7 метод 1: поиск ордер-блока после ребаланса
+        if not endNow and isM1 and rebal and tgtFr and not obFound
+            float oHi = dir == 1 ? bearHi : bullHi
+            float oLo = dir == 1 ? bearLo : bullLo
+            float oOp = dir == 1 ? bearOp : bullOp
+            int   oIdx = dir == 1 ? bearIdx : bullIdx
+            if not na(oHi) and not na(oIdx)
+                bool broke = dir == 1 ? close > oHi : close < oLo
+                bool inZone = dir * (eq - (oHi + oLo) / 2) >= 0
+                if broke and inZone and oIdx >= rebalBar
+                    obFound := true
+                    entryPx := oOp
+                    obExt := dir == 1 ? oLo : oHi
+                    stTxt := "Ордер-блок найден, лимит от блока"
+                    box.new(oIdx, oHi, bar_index, oLo, border_color = cInfo, bgcolor = color.new(cInfo, 80))
+                    if showLabels
+                        f_lbl(oIdx, dir == 1 ? oLo : oHi, "ОБ", TIP_OB, cInfo, dir == 1)
+
+        // 3.8 уровень лимита и стопа на следующий бар
+        if not endNow
+            float sP = (isM1 and obUnder and obFound) ? obExt - dir * bufIn * atrV : base - dir * bufIn * atrV
+            if isM1
+                if not tgtFr
+                    entryPx := na
+                    obFound := false
+            else
+                entryPx := tgtFr ? (tgt + rrIn * sP) / (1 + rrIn) : na
+            stopPend := sP
+
+    // 3.9 обновление рисунка DR
+    float hiPx = math.max(tgt, base)
+    float loPx = math.min(tgt, base)
+    float eqNow = (tgt + base) / 2
+    box.set_top(bUp, hiPx)
+    box.set_bottom(bUp, eqNow)
+    box.set_right(bUp, bar_index)
+    box.set_top(bDn, eqNow)
+    box.set_bottom(bDn, loPx)
+    box.set_right(bDn, bar_index)
+    line.set_xy1(lnEq, drStart, eqNow)
+    line.set_xy2(lnEq, bar_index, eqNow)
+
+    // 3.10 линии входа / стопа / цели
+    if showTrade
+        float stShow = filled ? stopFix : stopPend
+        if not na(entryPx) and not na(stShow) and entryPx != stShow
+            float rrNow = (tgt - entryPx) / (entryPx - stShow)
+            if not tradeDrawn
+                trStart := bar_index
+                lnE := line.new(bar_index, entryPx, bar_index, entryPx, color = color.white, style = line.style_solid, width = 1)
+                lnS := line.new(bar_index, stShow, bar_index, stShow, color = cBad, style = line.style_dashed, width = 1)
+                lnT := line.new(bar_index, tgt, bar_index, tgt, color = cGood, style = line.style_dashed, width = 1)
+                lbE := label.new(bar_index, entryPx, "", style = label.style_label_left, color = color.new(color.white, 20), textcolor = color.black, size = size.tiny)
+                lbS := label.new(bar_index, stShow, "", style = label.style_label_left, color = color.new(cBad, 20), textcolor = color.white, size = size.tiny)
+                lbT := label.new(bar_index, tgt, "", style = label.style_label_left, color = color.new(cGood, 20), textcolor = color.white, size = size.tiny)
+                tradeDrawn := true
+            line.set_xy1(lnE, trStart, entryPx)
+            line.set_xy2(lnE, bar_index, entryPx)
+            line.set_xy1(lnS, trStart, stShow)
+            line.set_xy2(lnS, bar_index, stShow)
+            line.set_xy1(lnT, trStart, tgt)
+            line.set_xy2(lnT, bar_index, tgt)
+            label.set_xy(lbE, bar_index, entryPx)
+            label.set_text(lbE, "Вход " + str.tostring(rrNow, "#.##") + "R")
+            label.set_xy(lbS, bar_index, stShow)
+            label.set_text(lbS, "Стоп")
+            label.set_xy(lbT, bar_index, tgt)
+            label.set_text(lbT, "Цель")
+        else if tradeDrawn and not filled
+            line.delete(lnE)
+            line.delete(lnS)
+            line.delete(lnT)
+            label.delete(lbE)
+            label.delete(lbS)
+            label.delete(lbT)
+            tradeDrawn := false
+
+    // 3.11 метки сделки
+    if showLabels
+        if evFill
+            f_lbl(bar_index, entryPx, "Вход", TIP_FILL, color.rgb(41, 98, 255), dir == 1)
+        if evTP
+            f_lbl(bar_index, tgt, "Цель ✔", TIP_TP, cGood, dir == -1)
+        if evSL
+            f_lbl(bar_index, stopFix, "Стоп ✘", TIP_SL, cBad, dir == 1)
+
+    if endNow
+        evEnd := true
+        dir := 0
+
+// запоминаем встречные свечи ПОСЛЕ проверок (на следующем баре они «прошлые»)
+if close < open
+    bearHi := high
+    bearLo := low
+    bearOp := open
+    bearIdx := bar_index
+if close > open
+    bullHi := high
+    bullLo := low
+    bullOp := open
+    bullIdx := bar_index
+
+// ───────────────────────────── 4. ТАБЛИЦА-ЧЕКЛИСТ ─────────────────────────────
+if barstate.islast and showTable
+    bool act = dir != 0
+    float eqL = (tgt + base) / 2
+    bool half = act and (dir == 1 ? close < eqL : close > eqL)
+    float stShow2 = filled ? stopFix : stopPend
+    float rr = (act and not na(entryPx) and not na(stShow2) and entryPx != stShow2) ? (tgt - entryPx) / (entryPx - stShow2) : na
+    color bgD = color.new(color.black, 15)
+    string dTxt = dir == 1 ? "ЛОНГ" : dir == -1 ? "ШОРТ" : "нет активного DR"
+    string halfName = dir == 1 ? "Discount (ниже 0.5)" : "Premium (выше 0.5)"
+
+    f_cell(0, 0, "VMAD · Dealing Range", color.white, color.new(cInfo, 10))
+    f_cell(1, 0, dTxt, color.white, color.new(cInfo, 10))
+
+    f_cell(0, 1, "① База сняла ликвидность (свип)", color.white, bgD)
+    f_cell(1, 1, act ? (baseSweep ? "✔ да" : "✘ нет") : "—", act ? (baseSweep ? cGood : cBad) : cWait, bgD)
+
+    f_cell(0, 2, "② Цель-граница = фрактал", color.white, bgD)
+    f_cell(1, 2, act ? (tgtFr ? "✔ да" : "… импульс идёт") : "—", act ? (tgtFr ? cGood : cWait) : cWait, bgD)
+
+    f_cell(0, 3, "③ Ребаланс (касание 0.5)", color.white, bgD)
+    f_cell(1, 3, act ? (rebal ? "✔ да" : "✘ ещё нет") : "—", act ? (rebal ? cGood : cBad) : cWait, bgD)
+
+    f_cell(0, 4, "④ Цена в нужной половине", color.white, bgD)
+    f_cell(1, 4, act ? (half ? "✔ " + halfName : "✘ не в " + halfName) : "—", act ? (half ? cGood : cBad) : cWait, bgD)
+
+    f_cell(0, 5, "⑤ Вход (" + (isM1 ? "метод 1" : "метод 2") + ")", color.white, bgD)
+    string eTxt = "—"
+    if act
+        if na(entryPx)
+            eTxt := isM1 ? "ждём ордер-блок" : "ждём фрактал-границу"
+        else
+            eTxt := str.tostring(entryPx, format.mintick) + (filled ? "  (исполнен)" : "  (лимит)")
+    f_cell(1, 5, eTxt, color.white, bgD)
+
+    f_cell(0, 6, "⑥ Стоп / Цель", color.white, bgD)
+    f_cell(1, 6, (act and not na(stShow2)) ? str.tostring(stShow2, format.mintick) + " / " + str.tostring(tgt, format.mintick) : "—", color.white, bgD)
+
+    f_cell(0, 7, "RR до цели", color.white, bgD)
+    f_cell(1, 7, na(rr) ? "—" : str.tostring(rr, "#.##") + "R", color.white, bgD)
+
+    string vd = "ВХОДА НЕТ — нет активного DR"
+    color vc = cBad
+    if act
+        if filled
+            vd := "В СДЕЛКЕ"
+            vc := cWarn
+        else if not tgtFr
+            vd := "ЖДЁМ ФРАКТАЛ НА ГРАНИЦЕ"
+            vc := cWait
+        else if not rebal
+            vd := "ЖДЁМ РЕБАЛАНС (0.5)"
+            vc := cWait
+        else if not half
+            vd := "ЖДЁМ ЦЕНУ В " + (dir == 1 ? "ДИСКОНТЕ" : "ПРЕМИУМЕ")
+            vc := cWait
+        else if na(entryPx)
+            vd := "ЖДЁМ ОРДЕР-БЛОК"
+            vc := cWait
+        else
+            vd := "ЛИМИТ ВЫСТАВЛЕН — ВХОД ВОЗМОЖЕН"
+            vc := cGood
+    f_cell(0, 8, "Вердикт", color.white, bgD)
+    f_cell(1, 8, vd, color.white, color.new(vc, 30))
+
+    string expl = ""
+    if not act
+        expl := "Ждём: свип фрактала → импульс → откат со свипом\nлокального экстремума → закрытие телом за прошлой\nвершиной/впадиной. Тогда рождается DR."
+        if not na(cL_low)
+            expl += "\nКандидат в ЛОНГ: ждём закрытие выше " + str.tostring(cL_lvl, format.mintick)
+        if not na(cS_high)
+            expl += "\nКандидат в ШОРТ: ждём закрытие ниже " + str.tostring(cS_lvl, format.mintick)
+    else if filled
+        expl := "Лимит исполнен. Стоп — за границей DR,\nцель — противоположная граница. Дальше — по плану."
+    else if not tgtFr
+        expl := "Импульс ещё идёт: граница-цель не зафиксирована\nфракталом. Вход пока не ищем."
+    else if not rebal
+        expl := "Граница зафиксирована. Ждём возврат к 0.5.\nНет ребаланса — не наша ситуация, ждём новый DR."
+    else if not half
+        expl := "Ребаланс был. Ждём цену в " + (dir == 1 ? "дисконте (покупки)." : "премиуме (продажи).") + "\nУ самой 0.5 не входим — там нет асимметрии."
+    else if na(entryPx)
+        expl := "Цена в нужной половине. Метод 1: ищем ордер-блок —\nсвеча закрывается телом за последней встречной свечой."
+    else
+        expl := "Лимит выставлен. Стоп за границей DR, цель —\nпротивоположная граница. Одно «нет» в чек-листе = входа нет."
+    f_cell(0, 9, "Что происходит сейчас", color.white, bgD)
+    f_cell(1, 9, expl, color.new(color.white, 10), bgD)
+
+    f_cell(0, 10, "Последнее событие", color.white, bgD)
+    f_cell(1, 10, stTxt, color.new(color.white, 10), bgD)
+
+// ───────────────────────────── 5. АЛЕРТЫ ─────────────────────────────
+alertcondition(evNewL, "DR лонг построен", "VMAD DR: построен лонговый диапазон (свип + перебитие)")
+alertcondition(evNewS, "DR шорт построен", "VMAD DR: построен шортовый диапазон (свип + перебитие)")
+alertcondition(evRebal, "Ребаланс DR", "VMAD DR: цена коснулась 0.5 — ждём вход из нужной половины")
+alertcondition(evFill, "Лимит исполнен", "VMAD DR: исполнен вход по DR")
+alertcondition(evTP, "Цель DR", "VMAD DR: цель достигнута")
+alertcondition(evSL, "Стоп DR", "VMAD DR: сработал стоп")
+alertcondition(evEnd, "DR завершён", "VMAD DR: диапазон завершён (слом/новый экстремум/сделка закрыта)")
