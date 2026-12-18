@@ -249,6 +249,8 @@ if trend == 1
         float mssY = internalMssDown and close >= drL ? pbLow : drL
         int   mssX = internalMssDown and close >= drL ? pbLowIdx : drStart
         drawStruct(mssX, bar_index, mssY, "MSS", cBear, true)
+        if showTrigger
+            label.new(drPeakIdx, drH, "✓", style=label.style_label_down, color=color.new(color.black, 100), textcolor=cBear, size=size.small)
         trend := -1, drL := low, drStart := drPeakIdx, drPeakIdx := bar_index
         hasFrac := false, rebalanced := false, pbHigh := low, pbHighIdx := bar_index, pbLow := low, pbLowIdx := bar_index
         updateActiveDR(drStart, drH, drL, true)
@@ -294,6 +296,8 @@ else if trend == -1
         float mssY = internalMssUp and close <= drH ? pbHigh : drH
         int   mssX = internalMssUp and close <= drH ? pbHighIdx : drStart
         drawStruct(mssX, bar_index, mssY, "MSS", cBull, true)
+        if showTrigger
+            label.new(drPeakIdx, drL, "✓", style=label.style_label_up, color=color.new(color.black, 100), textcolor=cBull, size=size.small)
         trend := 1, drH := high, drStart := drPeakIdx, drPeakIdx := bar_index
         hasFrac := false, rebalanced := false, pbLow := high, pbLowIdx := bar_index, pbHigh := high, pbHighIdx := bar_index
         updateActiveDR(drStart, drH, drL, true)
