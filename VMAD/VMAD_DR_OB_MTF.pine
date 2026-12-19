@@ -32,9 +32,9 @@ onlyLastTrade = input.bool(true, "Показывать только послед
 showStaticR   = input.bool(false, "Показывать уровень статичного входа 1.6R (метод 2)", group=GT)
 
 GB = "Контекст (bias по ТФ) и ранний слом"
-useB1 = input.bool(true, "Фильтр: bias TF №1 должен совпадать со сделкой", group=GB, tooltip="Лонг разрешён только при бычьем bias, шорт — при медвежьем. Bias ТФ = структура этого ТФ: закрытие выше последнего 3-свечного фрактал-хая — бычий, ниже последнего фрактал-лоя — медвежий.")
+useB1 = input.bool(false, "Фильтр: bias TF №1 должен совпадать со сделкой", group=GB, tooltip="Лонг разрешён только при бычьем bias, шорт — при медвежьем. Bias ТФ = структура этого ТФ: закрытие выше последнего 3-свечного фрактал-хая — бычий, ниже последнего фрактал-лоя — медвежий.")
 fltTf1 = input.timeframe("60", "TF фильтра №1 (по умолчанию 1H)", group=GB)
-useB2 = input.bool(true, "Фильтр: bias TF №2 должен совпадать со сделкой", group=GB)
+useB2 = input.bool(false, "Фильтр: bias TF №2 должен совпадать со сделкой", group=GB)
 fltTf2 = input.timeframe("240", "TF фильтра №2 (по умолчанию 4H)", group=GB)
 earlyMode = input.string("Закрытие бара графика за базой DR", "Ранний слом диапазона", options=["Выкл", "Закрытие бара графика за базой DR", "Внутренний MSS (за пулбэк-лоем)", "Любое из двух"], group=GB, tooltip="DR считается по закрытым барам старшего ТФ, но на младшем ТФ он может быть сломан раньше. Если бар графика закрылся за базой DR (или за пулбэк-лоем) — DR помечается сломанным, новые блоки не берём, неисполненные лимитки отменяются. Сбрасывается при закрытии следующего бара старшего ТФ.")
 showBiasTbl = input.bool(true, "Показывать таблицу MTF Bias", group=GB)
@@ -44,6 +44,14 @@ tfT2 = input.timeframe("60", "Таблица: TF 2", group=GB)
 tfT3 = input.timeframe("240", "Таблица: TF 3", group=GB)
 tfT4 = input.timeframe("D", "Таблица: TF 4", group=GB)
 tfT5 = input.timeframe("W", "Таблица: TF 5", group=GB)
+
+GS = "Статистика и лестница выходов"
+showStatsTbl = input.bool(true, "Показывать таблицу статистики", group=GS)
+statsPos = input.string("Нижний левый", "Позиция таблицы статистики", options=["Верхний левый", "Верхний центр", "Верхний правый", "Средний левый", "Средний правый", "Нижний левый", "Нижний центр", "Нижний правый"], group=GS, tooltip="Не выбирайте ту же позицию, что у других таблиц: в одной позиции видна только последняя.")
+lad1 = input.float(1.0, "Лестница выходов: уровень 1 (R)", minval=0.3, step=0.1, group=GS, tooltip="Для каждой исполненной сделки отдельно моделируется выход на этом уровне (стоп общий). Показывает, не лучше ли фиксировать раньше вершины DR. Уровни выше плановой цели лежат за вершиной диапазона.")
+lad2 = input.float(1.6, "Лестница выходов: уровень 2 (R)", minval=0.3, step=0.1, group=GS)
+lad3 = input.float(2.0, "Лестница выходов: уровень 3 (R)", minval=0.3, step=0.1, group=GS)
+lad4 = input.float(3.0, "Лестница выходов: уровень 4 (R)", minval=0.3, step=0.1, group=GS)
 
 GV = "Прочее"
 maxDRs    = input.int(4, "Количество диапазонов на графике", minval=1, maxval=15, group=GV)
@@ -90,6 +98,23 @@ var int   cntCancT1 = 0
 var int   cntCancDR = 0
 var int   cntWarn = 0
 var int   cntEarly = 0
+var int   cntClosed = 0
+var float sumR = 0.0
+var float sumPlanRR = 0.0
+var int   s1mTP = 0
+var int   s1mSL = 0
+var int   s1xTP = 0
+var int   s1xSL = 0
+var int   s2mTP = 0
+var int   s2mSL = 0
+var int   s2xTP = 0
+var int   s2xSL = 0
+var float sumBE = 0.0      // ожидаемое число TP без преимущества: сумма 1/(1+RR)
+var float sumBEvar = 0.0   // дисперсия этого числа: сумма p*(1-p)
+var float[] ladLv = array.from(lad1, lad2, lad3, lad4)
+var int[]   ldW = array.new_int(4, 0)
+var int[]   ldL = array.new_int(4, 0)
+var float[] ldR = array.new_float(4, 0.0)
 var int   procBar   = na
 var float pbLow     = na
 var int   pbLowT    = na
@@ -161,6 +186,15 @@ var bool[]  tradeLong   = array.new_bool()
 var bool[]  tradeFilled = array.new_bool()
 var int[]   tradeEp     = array.new_int()
 var bool[]  tradeWarn   = array.new_bool()
+var bool[]  tradeM1     = array.new_bool()   // bias TF №1 совпал со сделкой на момент входа
+var bool[]  tradeM2     = array.new_bool()   // bias TF №2 совпал со сделкой на момент входа
+// «теневые» сделки лестницы выходов: общий вход и стоп, свой тейк на каждом уровне
+var float[] shEntry  = array.new_float()
+var float[] shSl     = array.new_float()
+var bool[]  shLong   = array.new_bool()
+var int[]   shSlFrom = array.new_int()
+var int[]   shTpFrom = array.new_int()
+var int[]   shRes    = array.new_int()       // по 4 значения на сделку: 0 — открыт, 1 — тейк, -1 — стоп
 var line    staticLn = na
 var label   staticLb = na
 
@@ -203,13 +237,17 @@ f_biasPrev() =>
     int b = f_bias()
     nz(b[1])
 
-// Bias на заданном ТФ: старшие ТФ — только по закрытым барам (без перерисовок), младшие — последнее значение внутри бара графика.
+// Bias на заданном ТФ. Выполняется ОДИН запрос: старшие ТФ — по закрытым барам (без перерисовок),
+// младшие — последнее значение внутри бара графика, тот же ТФ — без запроса.
 f_biasTF(string tf) =>
     int sTf = timeframe.in_seconds(tf)
     int cur = f_bias()
-    int hi = request.security(syminfo.tickerid, tf, f_biasPrev(), lookahead = barmerge.lookahead_on)
-    int lo = request.security(syminfo.tickerid, tf, f_bias(), lookahead = barmerge.lookahead_off)
-    nz(sTf == chSec ? cur : (sTf > chSec ? hi : lo))
+    int r = cur
+    if sTf > chSec
+        r := request.security(syminfo.tickerid, tf, f_biasPrev(), lookahead = barmerge.lookahead_on)
+    else if sTf < chSec
+        r := request.security(syminfo.tickerid, tf, f_bias(), lookahead = barmerge.lookahead_off)
+    nz(r)
 
 // Код причины запрета: 0 — ок, 1 — ранний слом DR, 2 — bias TF №2 против, 3 — bias TF №1 против, 4 — DR перестроен.
 f_ctxCode(int d, int b1, int b2, bool early) =>
@@ -230,6 +268,20 @@ f_biasCell(table t, int col, string tf, int b) =>
     bool isF = (useB1 and s == timeframe.in_seconds(fltTf1)) or (useB2 and s == timeframe.in_seconds(fltTf2))
     color tc = b == 1 ? color.rgb(38, 166, 154) : b == -1 ? color.rgb(239, 83, 80) : color.gray
     table.cell(t, col, 1, f_tfName(tf) + " " + f_arrow(b), text_color = tc, text_size = size.small, bgcolor = isF ? color.new(color.yellow, 85) : na)
+
+f_addShadow(float e, float sl, bool isLong, int slFrom, int tpFrom) =>
+    array.push(shEntry, e)
+    array.push(shSl, sl)
+    array.push(shLong, isLong)
+    array.push(shSlFrom, slFrom)
+    array.push(shTpFrom, tpFrom)
+    for k = 0 to 3
+        array.push(shRes, 0)
+    true
+
+f_wr(int tp, int sl) =>
+    int n = tp + sl
+    str.tostring(tp) + "/" + str.tostring(sl) + (n > 0 ? " " + str.tostring(math.round(100.0 * tp / n)) + "%" : "")
 
 tfName1 = f_tfName(fltTf1)
 tfName2 = f_tfName(fltTf2)
@@ -346,6 +398,8 @@ drawTradeSetup(int x1, float entry, float sl, float tp, bool isLong, string cxTx
             array.push(tradeFilled, isMkt and not cx)
             array.push(tradeEp, epoch)
             array.push(tradeWarn, false)
+            array.push(tradeM1, false)
+            array.push(tradeM2, false)
             if isMkt and not cx
                 label.new(x1, entry, "● IN", style = label.style_label_down, color = color.new(#131722, 10), textcolor = color.aqua, size = size.tiny)
             // чистим историю: удаляем только ЗАКРЫТЫЕ позиции, живые лимитки и сделки не трогаем
@@ -378,6 +432,8 @@ drawTradeSetup(int x1, float entry, float sl, float tp, bool isLong, string cxTx
                 array.remove(tradeFilled, rm)
                 array.remove(tradeEp, rm)
                 array.remove(tradeWarn, rm)
+                array.remove(tradeM1, rm)
+                array.remove(tradeM2, rm)
             created := true
     created
 
@@ -888,6 +944,9 @@ if showOB and trend != 0 and not na(drH) and not na(drL) and drH > drL
                             lastTradeEpoch := epoch
                             if entryMode == "По рынку (Close)"
                                 cntFill += 1
+                                array.set(tradeM1, array.size(tradeM1) - 1, bias1 == 1)
+                                array.set(tradeM2, array.size(tradeM2) - 1, bias2 == 1)
+                                f_addShadow(bullEnt, bullSl, true, bar_index + 1, bar_index + 1)
                         else if ctxL == 1
                             cntCancE += 1
                         else if ctxL == 2
@@ -941,6 +1000,9 @@ if showOB and trend != 0 and not na(drH) and not na(drL) and drH > drL
                             lastTradeEpoch := epoch
                             if entryMode == "По рынку (Close)"
                                 cntFill += 1
+                                array.set(tradeM1, array.size(tradeM1) - 1, bias1 == -1)
+                                array.set(tradeM2, array.size(tradeM2) - 1, bias2 == -1)
+                                f_addShadow(bearEnt, bearSl, false, bar_index + 1, bar_index + 1)
                         else if ctxS == 1
                             cntCancE += 1
                         else if ctxS == 2
@@ -980,6 +1042,9 @@ if array.size(entLines) > 0
                     filledNow := true
                     array.set(tradeFilled, i, true)
                     cntFill += 1
+                    array.set(tradeM1, i, bias1 == (isL ? 1 : -1))
+                    array.set(tradeM2, i, bias2 == (isL ? 1 : -1))
+                    f_addShadow(entP, slP, isL, bar_index, bar_index + 1)
                     string inTxt = showDebug ? "● IN (" + fmtTime(time) + ")" : "● IN"
                     label.new(bar_index, entP, inTxt, style = label.style_label_down, color = color.new(#131722, 10), textcolor = color.aqua, size = size.tiny)
                     label.set_text(array.get(entLbs, i), (isL ? "LONG" : "SHORT") + " Entry [IN]")
@@ -1007,9 +1072,37 @@ if array.size(entLines) > 0
                 else if reachedSl
                     label.set_text(array.get(slLbs, i), "SL (-1R) ✗")
                     cntSL += 1
+                    cntClosed += 1
+                    sumR -= 1.0
+                    sumPlanRR += array.get(tradeRrVal, i)
+                    float pBE = 1.0 / (1.0 + array.get(tradeRrVal, i))
+                    sumBE += pBE
+                    sumBEvar += pBE * (1.0 - pBE)
+                    if array.get(tradeM1, i)
+                        s1mSL += 1
+                    else
+                        s1xSL += 1
+                    if array.get(tradeM2, i)
+                        s2mSL += 1
+                    else
+                        s2xSL += 1
                 else
                     label.set_text(array.get(tpLbs, i), label.get_text(array.get(tpLbs, i)) + " ✓")
                     cntTP += 1
+                    cntClosed += 1
+                    sumR += array.get(tradeRrVal, i)
+                    sumPlanRR += array.get(tradeRrVal, i)
+                    float pBE = 1.0 / (1.0 + array.get(tradeRrVal, i))
+                    sumBE += pBE
+                    sumBEvar += pBE * (1.0 - pBE)
+                    if array.get(tradeM1, i)
+                        s1mTP += 1
+                    else
+                        s1xTP += 1
+                    if array.get(tradeM2, i)
+                        s2mTP += 1
+                    else
+                        s2xTP += 1
 
             // контекст после выставления: неисполненную лимитку отменяем, исполненную только помечаем
             if array.get(tradeOpen, i)
@@ -1047,6 +1140,45 @@ if array.size(entLines) > 0
                     array.set(tradeWarn, i, true)
                     cntWarn += 1
                     label.new(bar_index, high, "⚠ " + f_reasonTxt(ccTr, tfName1, tfName2), style = label.style_label_down, color = color.new(color.orange, 20), textcolor = color.white, size = size.tiny, tooltip = "Сделка уже исполнена, отменить её нельзя. Контекст перестал совпадать со сделкой после входа.")
+
+// ═══════════════════════════════ 7b. ЛЕСТНИЦА ВЫХОДОВ (теневые сделки) ═══════════════════════════════
+// Для каждой исполненной сделки моделируем выходы на фиксированных уровнях R при том же входе и стопе.
+// Стоп приоритетнее тейка на одном баре. Неразрешённые за 400 баров теневые сделки отбрасываются.
+int nsh = array.size(shEntry)
+if nsh > 0
+    for i = nsh - 1 to 0
+        float eS = array.get(shEntry, i)
+        float sS = array.get(shSl, i)
+        bool  lS = array.get(shLong, i)
+        float rk = math.abs(eS - sS)
+        int slFrom = array.get(shSlFrom, i)
+        int tpFrom = array.get(shTpFrom, i)
+        bool allDone = true
+        for k = 0 to 3
+            int ix = i * 4 + k
+            if array.get(shRes, ix) == 0
+                float lv  = array.get(ladLv, k)
+                float lvl = lS ? eS + lv * rk : eS - lv * rk
+                bool hitSl = bar_index >= slFrom and (lS ? low <= sS : high >= sS)
+                bool hitTp = bar_index >= tpFrom and (lS ? high >= lvl : low <= lvl)
+                if hitSl
+                    array.set(shRes, ix, -1)
+                    array.set(ldL, k, array.get(ldL, k) + 1)
+                    array.set(ldR, k, array.get(ldR, k) - 1.0)
+                else if hitTp
+                    array.set(shRes, ix, 1)
+                    array.set(ldW, k, array.get(ldW, k) + 1)
+                    array.set(ldR, k, array.get(ldR, k) + lv)
+                else
+                    allDone := false
+        if allDone or bar_index - tpFrom > 400
+            for k = 3 to 0
+                array.remove(shRes, i * 4 + k)
+            array.remove(shEntry, i)
+            array.remove(shSl, i)
+            array.remove(shLong, i)
+            array.remove(shSlFrom, i)
+            array.remove(shTpFrom, i)
 
 // ═══════════════════════════════ 8. DEBUG-ТАБЛИЦА ═══════════════════════════════
 getTablePos(string posStr) =>
@@ -1148,6 +1280,49 @@ if showDebug and barstate.islast
 
     table.cell(dbgTbl, 0, 17, "Ранних сломов DR:", text_color = color.silver, text_size = size.tiny, text_halign = text.align_left)
     table.cell(dbgTbl, 1, 17, str.tostring(cntEarly), text_color = color.white, text_size = size.tiny, text_halign = text.align_right)
+
+
+// ═══════════════════════════════ 8a. ТАБЛИЦА СТАТИСТИКИ ═══════════════════════════════
+var table statTbl = na
+if showStatsTbl and barstate.islast
+    if not na(statTbl)
+        table.delete(statTbl)
+    statTbl := table.new(getTablePos(statsPos), 2, 12, bgcolor = color.new(#131722, 15), border_color = color.new(color.gray, 50), border_width = 1)
+    int   openTr  = cntFill - cntTP - cntSL
+    float avgR    = cntClosed > 0 ? sumR / cntClosed : na
+    float avgPlan = cntClosed > 0 ? sumPlanRR / cntClosed : na
+    float zSc     = sumBEvar > 0 ? (cntTP - sumBE) / math.sqrt(sumBEvar) : na
+    color zCol    = na(zSc) ? color.gray : (zSc >= 2 ? cBull : (zSc <= -2 ? cBear : color.white))
+
+    table.cell(statTbl, 0, 0, "СТАТИСТИКА", text_color = color.white, text_size = size.small, bgcolor = color.new(#2a2e39, 0))
+    table.cell(statTbl, 1, 0, str.tostring(bar_index + 1) + " баров истории", text_color = color.silver, text_size = size.small, bgcolor = color.new(#2a2e39, 0))
+
+    table.cell(statTbl, 0, 1, "Закрыто / открыто:", text_color = color.silver, text_size = size.tiny, text_halign = text.align_left)
+    table.cell(statTbl, 1, 1, str.tostring(cntClosed) + " / " + str.tostring(openTr), text_color = color.white, text_size = size.tiny, text_halign = text.align_right)
+
+    table.cell(statTbl, 0, 2, "ΣR · ср.R · план. RR:", text_color = color.silver, text_size = size.tiny, text_halign = text.align_left)
+    table.cell(statTbl, 1, 2, str.tostring(sumR, "#.##") + "R · " + (na(avgR) ? "-" : str.tostring(avgR, "#.##") + "R") + " · " + (na(avgPlan) ? "-" : str.tostring(avgPlan, "#.##")), text_color = sumR > 0 ? cBull : (sumR < 0 ? cBear : color.white), text_size = size.tiny, text_halign = text.align_right)
+
+    table.cell(statTbl, 0, 3, "TP: факт vs без преимущ.:", text_color = color.silver, text_size = size.tiny, text_halign = text.align_left)
+    table.cell(statTbl, 1, 3, str.tostring(cntTP) + " vs " + str.tostring(sumBE, "#.#"), text_color = color.white, text_size = size.tiny, text_halign = text.align_right)
+
+    table.cell(statTbl, 0, 4, "z (|z| < 2 — шум):", text_color = color.silver, text_size = size.tiny, text_halign = text.align_left)
+    table.cell(statTbl, 1, 4, na(zSc) ? "-" : str.tostring(zSc, "#.##"), text_color = zCol, text_size = size.tiny, text_halign = text.align_right)
+
+    table.cell(statTbl, 0, 5, "Bias " + tfName1 + " совп. | против:", text_color = color.silver, text_size = size.tiny, text_halign = text.align_left)
+    table.cell(statTbl, 1, 5, f_wr(s1mTP, s1mSL) + " | " + f_wr(s1xTP, s1xSL), text_color = color.white, text_size = size.tiny, text_halign = text.align_right)
+
+    table.cell(statTbl, 0, 6, "Bias " + tfName2 + " совп. | против:", text_color = color.silver, text_size = size.tiny, text_halign = text.align_left)
+    table.cell(statTbl, 1, 6, f_wr(s2mTP, s2mSL) + " | " + f_wr(s2xTP, s2xSL), text_color = color.white, text_size = size.tiny, text_halign = text.align_right)
+
+    table.cell(statTbl, 0, 7, "Выход на цели DR (факт):", text_color = color.silver, text_size = size.tiny, text_halign = text.align_left)
+    table.cell(statTbl, 1, 7, f_wr(cntTP, cntSL) + " · " + str.tostring(sumR, "#.##") + "R", text_color = color.white, text_size = size.tiny, text_halign = text.align_right)
+
+    for k = 0 to 3
+        float lvK = array.get(ladLv, k)
+        float rK  = array.get(ldR, k)
+        table.cell(statTbl, 0, 8 + k, "Выход @" + str.tostring(lvK, "#.#") + "R:", text_color = color.silver, text_size = size.tiny, text_halign = text.align_left)
+        table.cell(statTbl, 1, 8 + k, f_wr(array.get(ldW, k), array.get(ldL, k)) + " · " + str.tostring(rK, "#.##") + "R", text_color = rK > 0 ? cBull : (rK < 0 ? cBear : color.white), text_size = size.tiny, text_halign = text.align_right)
 
 // ═══════════════════════════════ 8b. ТАБЛИЦА MTF BIAS (общее настроение) ═══════════════════════════════
 var table biasTbl = na
