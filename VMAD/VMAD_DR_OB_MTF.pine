@@ -31,6 +31,20 @@ minRR     = input.float(1.0, "Минимальный R:R для входа", min
 onlyLastTrade = input.bool(true, "Показывать только последнюю позицию", group=GT)
 showStaticR   = input.bool(false, "Показывать уровень статичного входа 1.6R (метод 2)", group=GT)
 
+GB = "Контекст (bias по ТФ) и ранний слом"
+useB1 = input.bool(true, "Фильтр: bias TF №1 должен совпадать со сделкой", group=GB, tooltip="Лонг разрешён только при бычьем bias, шорт — при медвежьем. Bias ТФ = структура этого ТФ: закрытие выше последнего 3-свечного фрактал-хая — бычий, ниже последнего фрактал-лоя — медвежий.")
+fltTf1 = input.timeframe("60", "TF фильтра №1 (по умолчанию 1H)", group=GB)
+useB2 = input.bool(true, "Фильтр: bias TF №2 должен совпадать со сделкой", group=GB)
+fltTf2 = input.timeframe("240", "TF фильтра №2 (по умолчанию 4H)", group=GB)
+earlyMode = input.string("Закрытие бара графика за базой DR", "Ранний слом диапазона", options=["Выкл", "Закрытие бара графика за базой DR", "Внутренний MSS (за пулбэк-лоем)", "Любое из двух"], group=GB, tooltip="DR считается по закрытым барам старшего ТФ, но на младшем ТФ он может быть сломан раньше. Если бар графика закрылся за базой DR (или за пулбэк-лоем) — DR помечается сломанным, новые блоки не берём, неисполненные лимитки отменяются. Сбрасывается при закрытии следующего бара старшего ТФ.")
+showBiasTbl = input.bool(true, "Показывать таблицу MTF Bias", group=GB)
+biasPos = input.string("Верхний правый", "Позиция таблицы MTF Bias", options=["Верхний левый", "Верхний центр", "Верхний правый", "Средний левый", "Средний правый", "Нижний левый", "Нижний центр", "Нижний правый"], group=GB)
+tfT1 = input.timeframe("15", "Таблица: TF 1", group=GB)
+tfT2 = input.timeframe("60", "Таблица: TF 2", group=GB)
+tfT3 = input.timeframe("240", "Таблица: TF 3", group=GB)
+tfT4 = input.timeframe("D", "Таблица: TF 4", group=GB)
+tfT5 = input.timeframe("W", "Таблица: TF 5", group=GB)
+
 GV = "Прочее"
 maxDRs    = input.int(4, "Количество диапазонов на графике", minval=1, maxval=15, group=GV)
 showDebug = input.bool(true, "Показывать Debug-таблицу", group=GV)
@@ -64,6 +78,18 @@ var bool  baseSwept = false   // база сняла ликвидность
 var int   epoch     = 0       // меняется при любом изменении DR (новый DR, расширение границы)
 var int   epochSeen = 0
 var int   lastTradeEpoch = -1
+var bool  earlyBroken = false  // DR сломан раньше, чем закрылся бар старшего ТФ
+var bool  earlyShown  = false
+var int   cntFill = 0
+var int   cntTP = 0
+var int   cntSL = 0
+var int   cntMiss = 0
+var int   cntCancE = 0
+var int   cntCancT2 = 0
+var int   cntCancT1 = 0
+var int   cntCancDR = 0
+var int   cntWarn = 0
+var int   cntEarly = 0
 var int   procBar   = na
 var float pbLow     = na
 var int   pbLowT    = na
@@ -133,12 +159,80 @@ var label[] slLbs       = array.new_label()
 var bool[]  tradeOpen   = array.new_bool()
 var bool[]  tradeLong   = array.new_bool()
 var bool[]  tradeFilled = array.new_bool()
+var int[]   tradeEp     = array.new_int()
+var bool[]  tradeWarn   = array.new_bool()
 var line    staticLn = na
 var label   staticLb = na
 
 // ═══════════════════════════════ ФУНКЦИИ ═══════════════════════════════
 fmtTime(int ts) =>
     na(ts) ? "-" : str.format("{0,date,dd MMM HH:mm}", ts)
+
+f_tfName(string tf) =>
+    int s = timeframe.in_seconds(tf)
+    string r = tf
+    if s < 3600
+        r := str.tostring(math.round(s / 60)) + "m"
+    else if s < 86400
+        r := str.tostring(math.round(s / 3600)) + "H"
+    else if s == 86400
+        r := "1D"
+    else if s == 604800
+        r := "W"
+    r
+
+f_arrow(int b) =>
+    b == 1 ? "↑" : b == -1 ? "↓" : "–"
+
+// Bias ТФ = структура: закрытие за последним 3-свечным фракталом (1 бычий, -1 медвежий).
+f_bias() =>
+    var int tr = 0
+    var float lastFH = na
+    var float lastFL = na
+    if high[1] > high[2] and high[1] > high[0]
+        lastFH := high[1]
+    if low[1] < low[2] and low[1] < low[0]
+        lastFL := low[1]
+    if not na(lastFH) and close > lastFH
+        tr := 1
+    else if not na(lastFL) and close < lastFL
+        tr := -1
+    tr
+
+f_biasPrev() =>
+    int b = f_bias()
+    nz(b[1])
+
+// Bias на заданном ТФ: старшие ТФ — только по закрытым барам (без перерисовок), младшие — последнее значение внутри бара графика.
+f_biasTF(string tf) =>
+    int sTf = timeframe.in_seconds(tf)
+    int cur = f_bias()
+    int hi = request.security(syminfo.tickerid, tf, f_biasPrev(), lookahead = barmerge.lookahead_on)
+    int lo = request.security(syminfo.tickerid, tf, f_bias(), lookahead = barmerge.lookahead_off)
+    nz(sTf == chSec ? cur : (sTf > chSec ? hi : lo))
+
+// Код причины запрета: 0 — ок, 1 — ранний слом DR, 2 — bias TF №2 против, 3 — bias TF №1 против, 4 — DR перестроен.
+f_ctxCode(int d, int b1, int b2, bool early) =>
+    int c = 0
+    if early
+        c := 1
+    else if useB2 and b2 != d
+        c := 2
+    else if useB1 and b1 != d
+        c := 3
+    c
+
+f_reasonTxt(int c, string n1, string n2) =>
+    c == 1 ? "диапазон сломан рано" : c == 2 ? "bias " + n2 + " против" : c == 3 ? "bias " + n1 + " против" : c == 4 ? "DR перестроен" : ""
+
+f_biasCell(table t, int col, string tf, int b) =>
+    int s = timeframe.in_seconds(tf)
+    bool isF = (useB1 and s == timeframe.in_seconds(fltTf1)) or (useB2 and s == timeframe.in_seconds(fltTf2))
+    color tc = b == 1 ? color.rgb(38, 166, 154) : b == -1 ? color.rgb(239, 83, 80) : color.gray
+    table.cell(t, col, 1, f_tfName(tf) + " " + f_arrow(b), text_color = tc, text_size = size.small, bgcolor = isF ? color.new(color.yellow, 85) : na)
+
+tfName1 = f_tfName(fltTf1)
+tfName2 = f_tfName(fltTf2)
 
 // Свип ликвидности: граница сняла ПРЕДЫДУЩИЙ фрактал (look штук) или зашла в имбаланс.
 f_swept(bool bull, float testPx, int testT, float[] fv, int[] ft, float[] fvTop, float[] fvBot, bool[] fvDir, int[] fvT, int look) =>
@@ -207,6 +301,7 @@ updateActiveDR(int sT, float top, float bot, bool isNew) =>
             box.set_lefttop(b2, safeT, top)
             box.set_rightbottom(b2, time, bot)
             box.set_border_style(b2, bStyle)
+            box.set_border_color(b2, color.new(color.gray, 40))
             box.set_bgcolor(b2, fillC)
             line.set_xy1(l2, safeT, eqv)
             line.set_xy2(l2, time, eqv)
@@ -214,8 +309,9 @@ updateActiveDR(int sT, float top, float bot, bool isNew) =>
                 label.set_xy(array.last(drStartLbs), safeT, top)
                 label.set_xy(array.last(drEndLbs), time, top)
 
-// Возвращает true, если позиция нарисована (одна позиция на «эпоху» DR).
-drawTradeSetup(int x1, float entry, float sl, float tp, bool isLong) =>
+// Возвращает true, если позиция нарисована (одна валидная позиция на «эпоху» DR).
+// cxTxt != "" — позиция сразу рисуется серой как ОТМЕНЁННАЯ с указанной причиной.
+drawTradeSetup(int x1, float entry, float sl, float tp, bool isLong, string cxTxt) =>
     bool created = false
     if showTrade and epoch != lastTradeEpoch and not na(entry) and not na(sl) and not na(tp)
         float risk   = math.abs(entry - sl)
@@ -223,15 +319,18 @@ drawTradeSetup(int x1, float entry, float sl, float tp, bool isLong) =>
         float rr     = risk > 0 ? reward / risk : 0.0
         bool geomOk  = isLong ? (tp > entry and entry > sl) : (tp < entry and entry < sl)
         if rr >= minRR and geomOk
+            bool cx = cxTxt != ""
             int endX = x1 + 6
-            line lEnt = line.new(x1, entry, endX, entry, color = color.aqua, style = line.style_solid, width = 1)
-            box  bTp  = box.new(x1, math.max(entry, tp), endX, math.min(entry, tp), border_color = color.new(cBull, 15), border_width = 1, bgcolor = na)
-            box  bSl  = box.new(x1, math.max(entry, sl), endX, math.min(entry, sl), border_color = color.new(cBear, 15), border_width = 1, bgcolor = na)
             string dirStr = isLong ? "LONG" : "SHORT"
-            color  tpCol  = rr >= 1.6 ? cBull : color.orange
-            label  lbEnt  = label.new(endX, entry, dirStr + " Entry", style = label.style_label_left, color = color.new(#131722, 100), textcolor = color.aqua, size = size.tiny)
-            label  lbTp   = label.new(endX, tp, "TP (+" + str.tostring(rr, "#.##") + "R)", style = label.style_label_left, color = color.new(#131722, 100), textcolor = tpCol, size = size.tiny)
-            label  lbSl   = label.new(endX, sl, "SL (-1R)", style = label.style_label_left, color = color.new(#131722, 100), textcolor = cBear, size = size.tiny)
+            color enCol = cx ? color.gray : color.aqua
+            color tpCol = cx ? color.gray : (rr >= 1.6 ? cBull : color.orange)
+            color slCol = cx ? color.gray : cBear
+            line lEnt = line.new(x1, entry, endX, entry, color = enCol, style = cx ? line.style_dotted : line.style_solid, width = 1)
+            box  bTp  = box.new(x1, math.max(entry, tp), endX, math.min(entry, tp), border_color = cx ? color.gray : color.new(cBull, 15), border_width = 1, border_style = cx ? line.style_dotted : line.style_solid, bgcolor = na)
+            box  bSl  = box.new(x1, math.max(entry, sl), endX, math.min(entry, sl), border_color = cx ? color.gray : color.new(cBear, 15), border_width = 1, border_style = cx ? line.style_dotted : line.style_solid, bgcolor = na)
+            label lbEnt = label.new(endX, entry, cx ? dirStr + " ОТМЕНЕНА: " + cxTxt : dirStr + " Entry", style = label.style_label_left, color = color.new(#131722, 100), textcolor = enCol, size = size.tiny)
+            label lbTp  = label.new(endX, tp, "TP (+" + str.tostring(rr, "#.##") + "R)", style = label.style_label_left, color = color.new(#131722, 100), textcolor = tpCol, size = size.tiny)
+            label lbSl  = label.new(endX, sl, "SL (-1R)", style = label.style_label_left, color = color.new(#131722, 100), textcolor = slCol, size = size.tiny)
             array.push(entLines, lEnt)
             array.push(tpBoxes, bTp)
             array.push(slBoxes, bSl)
@@ -242,25 +341,43 @@ drawTradeSetup(int x1, float entry, float sl, float tp, bool isLong) =>
             array.push(tpLbs, lbTp)
             array.push(slLbs, lbSl)
             bool isMkt = entryMode == "По рынку (Close)"
-            array.push(tradeOpen, true)
+            array.push(tradeOpen, not cx)
             array.push(tradeLong, isLong)
-            array.push(tradeFilled, isMkt)
-            if isMkt
+            array.push(tradeFilled, isMkt and not cx)
+            array.push(tradeEp, epoch)
+            array.push(tradeWarn, false)
+            if isMkt and not cx
                 label.new(x1, entry, "● IN", style = label.style_label_down, color = color.new(#131722, 10), textcolor = color.aqua, size = size.tiny)
+            // чистим историю: удаляем только ЗАКРЫТЫЕ позиции, живые лимитки и сделки не трогаем
             int maxKeep = onlyLastTrade ? 1 : maxDRs
             while array.size(entLines) > maxKeep
-                line.delete(array.shift(entLines))
-                box.delete(array.shift(tpBoxes))
-                box.delete(array.shift(slBoxes))
-                array.shift(tradeTpVal)
-                array.shift(tradeSlVal)
-                array.shift(tradeRrVal)
-                label.delete(array.shift(entLbs))
-                label.delete(array.shift(tpLbs))
-                label.delete(array.shift(slLbs))
-                array.shift(tradeOpen)
-                array.shift(tradeLong)
-                array.shift(tradeFilled)
+                int rm = -1
+                for j = 0 to array.size(tradeOpen) - 1
+                    if not array.get(tradeOpen, j)
+                        rm := j
+                        break
+                if rm < 0
+                    break
+                line.delete(array.get(entLines, rm))
+                box.delete(array.get(tpBoxes, rm))
+                box.delete(array.get(slBoxes, rm))
+                label.delete(array.get(entLbs, rm))
+                label.delete(array.get(tpLbs, rm))
+                label.delete(array.get(slLbs, rm))
+                array.remove(entLines, rm)
+                array.remove(tpBoxes, rm)
+                array.remove(slBoxes, rm)
+                array.remove(tradeTpVal, rm)
+                array.remove(tradeSlVal, rm)
+                array.remove(tradeRrVal, rm)
+                array.remove(entLbs, rm)
+                array.remove(tpLbs, rm)
+                array.remove(slLbs, rm)
+                array.remove(tradeOpen, rm)
+                array.remove(tradeLong, rm)
+                array.remove(tradeFilled, rm)
+                array.remove(tradeEp, rm)
+                array.remove(tradeWarn, rm)
             created := true
     created
 
@@ -640,6 +757,35 @@ if trend != 0 and tgtConf and not rebalH and not rebalL and not na(procBar) and 
 
 bool rebalOK = rebalH or rebalL
 
+// ═══════════════════════════════ 3b. BIAS ПО ТФ И РАННИЙ СЛОМ DR ═══════════════════════════════
+int bias1  = f_biasTF(fltTf1)
+int bias2  = f_biasTF(fltTf2)
+int biasT1 = f_biasTF(tfT1)
+int biasT2 = f_biasTF(tfT2)
+int biasT3 = f_biasTF(tfT3)
+int biasT4 = f_biasTF(tfT4)
+int biasT5 = f_biasTF(tfT5)
+
+// сброс: новое закрытие бара старшего ТФ перерешает судьбу DR
+if doProc
+    earlyBroken := false
+    earlyShown := false
+
+if earlyMode != "Выкл" and trend != 0 and not na(drH) and not na(drL) and not earlyBroken
+    bool byBase = (trend == 1 and close < drL) or (trend == -1 and close > drH)
+    bool byInt  = hasFrac and rebalOK and ((trend == 1 and not na(pbLow) and close < pbLow) or (trend == -1 and not na(pbHigh) and close > pbHigh))
+    bool hitE = earlyMode == "Закрытие бара графика за базой DR" ? byBase : (earlyMode == "Внутренний MSS (за пулбэк-лоем)" ? byInt : (byBase or byInt))
+    if hitE
+        earlyBroken := true
+
+if earlyBroken and not earlyShown
+    earlyShown := true
+    cntEarly += 1
+    if showDR and array.size(drBoxes) > 0
+        box.set_border_color(array.last(drBoxes), cBear)
+        box.set_border_style(array.last(drBoxes), line.style_dashed)
+    label.new(bar_index, close, "DR сломан рано", style = label.style_label_down, color = color.new(cBear, 20), textcolor = color.white, size = size.tiny, tooltip = "Бар графика закрылся за границей DR раньше, чем закрылся бар старшего ТФ. Новые ордер-блоки по этому DR не берём, неисполненные лимитки отменяются. Сбросится при закрытии следующего бара старшего ТФ.")
+
 // ═══════════════════════════════ 4. FVG НА ТФ ГРАФИКА ═══════════════════════════════
 if bar_index >= 2
     if low > high[2] and close[1] > open[1]
@@ -730,13 +876,24 @@ if showOB and trend != 0 and not na(drH) and not na(drL) and drH > drL
                         break
             bool afterReb = na(rebalT) or obT >= rebalT
             if inDiscount and hasTrig and gate and afterReb
-                array.push(obB, box.new(obX, obTop, bar_index + 6, obBot, border_color = cBull, bgcolor = color.new(cBull, 75), text = "OB", text_color = cBull, text_size = size.tiny))
+                int ctxL = f_ctxCode(1, bias1, bias2, earlyBroken)
+                color obColL = ctxL == 0 ? cBull : color.gray
+                array.push(obB, box.new(obX, obTop, bar_index + 6, obBot, border_color = obColL, bgcolor = color.new(obColL, 75), text = ctxL == 0 ? "OB" : "OB ✗", text_color = obColL, text_size = size.tiny))
                 float bullEnt = entryMode == "По рынку (Close)" ? close : (obTop + obBot) / 2.0
                 float bullSl  = stopMode == "За границу DR" ? drL - buf : obBot - buf
                 if entryMode == "По рынку (Close)" or bullEnt < close
-                    bool okL = drawTradeSetup(bar_index, bullEnt, bullSl, drH, true)
+                    bool okL = drawTradeSetup(bar_index, bullEnt, bullSl, drH, true, f_reasonTxt(ctxL, tfName1, tfName2))
                     if okL
-                        lastTradeEpoch := epoch
+                        if ctxL == 0
+                            lastTradeEpoch := epoch
+                            if entryMode == "По рынку (Close)"
+                                cntFill += 1
+                        else if ctxL == 1
+                            cntCancE += 1
+                        else if ctxL == 2
+                            cntCancT2 += 1
+                        else
+                            cntCancT1 += 1
 
     if trend == -1 and close < open
         int kFoundS = na
@@ -772,13 +929,24 @@ if showOB and trend != 0 and not na(drH) and not na(drL) and drH > drL
                         break
             bool afterRebS = na(rebalT) or obTS >= rebalT
             if inPremium and hasTrigS and gate and afterRebS
-                array.push(obB, box.new(obXS, obTopS, bar_index + 6, obBotS, border_color = cBear, bgcolor = color.new(cBear, 75), text = "OB", text_color = cBear, text_size = size.tiny))
+                int ctxS = f_ctxCode(-1, bias1, bias2, earlyBroken)
+                color obColS = ctxS == 0 ? cBear : color.gray
+                array.push(obB, box.new(obXS, obTopS, bar_index + 6, obBotS, border_color = obColS, bgcolor = color.new(obColS, 75), text = ctxS == 0 ? "OB" : "OB ✗", text_color = obColS, text_size = size.tiny))
                 float bearEnt = entryMode == "По рынку (Close)" ? close : (obTopS + obBotS) / 2.0
                 float bearSl  = stopMode == "За границу DR" ? drH + buf : obTopS + buf
                 if entryMode == "По рынку (Close)" or bearEnt > close
-                    bool okS = drawTradeSetup(bar_index, bearEnt, bearSl, drL, false)
+                    bool okS = drawTradeSetup(bar_index, bearEnt, bearSl, drL, false, f_reasonTxt(ctxS, tfName1, tfName2))
                     if okS
-                        lastTradeEpoch := epoch
+                        if ctxS == 0
+                            lastTradeEpoch := epoch
+                            if entryMode == "По рынку (Close)"
+                                cntFill += 1
+                        else if ctxS == 1
+                            cntCancE += 1
+                        else if ctxS == 2
+                            cntCancT2 += 1
+                        else
+                            cntCancT1 += 1
 
 if array.size(obB) > maxDRs
     box.delete(array.shift(obB))
@@ -811,6 +979,7 @@ if array.size(entLines) > 0
                     filled := true
                     filledNow := true
                     array.set(tradeFilled, i, true)
+                    cntFill += 1
                     string inTxt = showDebug ? "● IN (" + fmtTime(time) + ")" : "● IN"
                     label.new(bar_index, entP, inTxt, style = label.style_label_down, color = color.new(#131722, 10), textcolor = color.aqua, size = size.tiny)
                     label.set_text(array.get(entLbs, i), (isL ? "LONG" : "SHORT") + " Entry [IN]")
@@ -834,10 +1003,50 @@ if array.size(entLines) > 0
                     box.set_border_style(bSl, line.style_dotted)
                     label.set_text(array.get(entLbs, i), (isL ? "LONG" : "SHORT") + " MISSED")
                     label.set_textcolor(array.get(entLbs, i), color.gray)
+                    cntMiss += 1
                 else if reachedSl
                     label.set_text(array.get(slLbs, i), "SL (-1R) ✗")
+                    cntSL += 1
                 else
                     label.set_text(array.get(tpLbs, i), label.get_text(array.get(tpLbs, i)) + " ✓")
+                    cntTP += 1
+
+            // контекст после выставления: неисполненную лимитку отменяем, исполненную только помечаем
+            if array.get(tradeOpen, i)
+                int dTr = isL ? 1 : -1
+                int ccTr = epoch != array.get(tradeEp, i) ? 4 : f_ctxCode(dTr, bias1, bias2, earlyBroken)
+                if not filled and ccTr != 0
+                    string txtC = f_reasonTxt(ccTr, tfName1, tfName2)
+                    array.set(tradeOpen, i, false)
+                    int fx = math.max(bar_index, line.get_x1(lEnt) + 4)
+                    line.set_x2(lEnt, fx)
+                    line.set_color(lEnt, color.gray)
+                    line.set_style(lEnt, line.style_dotted)
+                    box.set_right(bTp, fx)
+                    box.set_right(bSl, fx)
+                    box.set_border_color(bTp, color.gray)
+                    box.set_border_color(bSl, color.gray)
+                    box.set_border_style(bTp, line.style_dotted)
+                    box.set_border_style(bSl, line.style_dotted)
+                    label.set_x(array.get(entLbs, i), fx)
+                    label.set_x(array.get(tpLbs, i), fx)
+                    label.set_x(array.get(slLbs, i), fx)
+                    label.set_text(array.get(entLbs, i), (isL ? "LONG" : "SHORT") + " ОТМЕНЕНА: " + txtC)
+                    label.set_textcolor(array.get(entLbs, i), color.gray)
+                    label.set_textcolor(array.get(tpLbs, i), color.gray)
+                    label.set_textcolor(array.get(slLbs, i), color.gray)
+                    if ccTr == 1
+                        cntCancE += 1
+                    else if ccTr == 2
+                        cntCancT2 += 1
+                    else if ccTr == 3
+                        cntCancT1 += 1
+                    else
+                        cntCancDR += 1
+                else if filled and ccTr != 0 and ccTr != 4 and not array.get(tradeWarn, i)
+                    array.set(tradeWarn, i, true)
+                    cntWarn += 1
+                    label.new(bar_index, high, "⚠ " + f_reasonTxt(ccTr, tfName1, tfName2), style = label.style_label_down, color = color.new(color.orange, 20), textcolor = color.white, size = size.tiny, tooltip = "Сделка уже исполнена, отменить её нельзя. Контекст перестал совпадать со сделкой после входа.")
 
 // ═══════════════════════════════ 8. DEBUG-ТАБЛИЦА ═══════════════════════════════
 getTablePos(string posStr) =>
@@ -855,7 +1064,7 @@ var table dbgTbl = na
 if showDebug and barstate.islast
     if not na(dbgTbl)
         table.delete(dbgTbl)
-    dbgTbl := table.new(getTablePos(debugPos), 2, 13, bgcolor = color.new(#131722, 15), border_color = color.new(color.gray, 50), border_width = 1)
+    dbgTbl := table.new(getTablePos(debugPos), 2, 18, bgcolor = color.new(#131722, 15), border_color = color.new(color.gray, 50), border_width = 1)
 
     string trTxt = trend == 1 ? "БЫЧИЙ (Лонг)" : trend == -1 ? "МЕДВЕЖИЙ (Шорт)" : "ОЖИДАНИЕ"
     color  trCol = trend == 1 ? cBull : trend == -1 ? cBear : color.gray
@@ -864,6 +1073,7 @@ if showDebug and barstate.islast
     string zTxt  = na(eqVal) ? "-" : (trend == 1 ? (close <= eqVal ? "DISCOUNT (Зона покупок)" : "PREMIUM (Ждём откат < 0.5)") : (close >= eqVal ? "PREMIUM (Зона продаж)" : "DISCOUNT (Ждём откат > 0.5)"))
     color  zCol  = inZone ? cBull : color.orange
 
+    int ctxNow = trend == 0 ? 0 : f_ctxCode(trend, bias1, bias2, earlyBroken)
     string verdict = "нет DR"
     color  vCol = color.gray
     if trend != 0
@@ -873,6 +1083,9 @@ if showDebug and barstate.islast
             verdict := "ждём ребаланс (касание 0.5)"
         else if reqSweep and not baseSwept
             verdict := "нет свипа базы — входа нет"
+            vCol := cBear
+        else if ctxNow != 0
+            verdict := "контекст против: " + f_reasonTxt(ctxNow, tfName1, tfName2)
             vCol := cBear
         else if not inZone
             verdict := "ждём цену в " + (trend == 1 ? "дисконте" : "премиуме")
@@ -919,6 +1132,37 @@ if showDebug and barstate.islast
 
     table.cell(dbgTbl, 0, 12, htfOk ? "Вердикт:" : "ТФ графика выше DR!", text_color = htfOk ? color.silver : cBear, text_size = size.tiny, text_halign = text.align_left)
     table.cell(dbgTbl, 1, 12, htfOk ? verdict : "DR считается на ТФ графика", text_color = vCol, text_size = size.tiny, text_halign = text.align_right)
+
+    bool biasMatch = trend != 0 and bias1 == trend and bias2 == trend
+    table.cell(dbgTbl, 0, 13, "Bias фильтра:", text_color = color.silver, text_size = size.tiny, text_halign = text.align_left)
+    table.cell(dbgTbl, 1, 13, tfName1 + " " + f_arrow(bias1) + " · " + tfName2 + " " + f_arrow(bias2), text_color = trend == 0 ? color.gray : (biasMatch ? cBull : cBear), text_size = size.tiny, text_halign = text.align_right)
+
+    table.cell(dbgTbl, 0, 14, "Контекст для сделки:", text_color = color.silver, text_size = size.tiny, text_halign = text.align_left)
+    table.cell(dbgTbl, 1, 14, trend == 0 ? "-" : (ctxNow == 0 ? "ОК" : f_reasonTxt(ctxNow, tfName1, tfName2)), text_color = trend == 0 ? color.gray : (ctxNow == 0 ? cBull : cBear), text_size = size.tiny, text_halign = text.align_right)
+
+    table.cell(dbgTbl, 0, 15, "Вход/TP/SL/пропуск:", text_color = color.silver, text_size = size.tiny, text_halign = text.align_left)
+    table.cell(dbgTbl, 1, 15, str.tostring(cntFill) + " / " + str.tostring(cntTP) + " / " + str.tostring(cntSL) + " / " + str.tostring(cntMiss), text_color = color.white, text_size = size.tiny, text_halign = text.align_right)
+
+    table.cell(dbgTbl, 0, 16, "Отмены: ран.слом/" + tfName2 + "/" + tfName1 + "/DR · ⚠", text_color = color.silver, text_size = size.tiny, text_halign = text.align_left)
+    table.cell(dbgTbl, 1, 16, str.tostring(cntCancE) + " / " + str.tostring(cntCancT2) + " / " + str.tostring(cntCancT1) + " / " + str.tostring(cntCancDR) + " · " + str.tostring(cntWarn), text_color = color.white, text_size = size.tiny, text_halign = text.align_right)
+
+    table.cell(dbgTbl, 0, 17, "Ранних сломов DR:", text_color = color.silver, text_size = size.tiny, text_halign = text.align_left)
+    table.cell(dbgTbl, 1, 17, str.tostring(cntEarly), text_color = color.white, text_size = size.tiny, text_halign = text.align_right)
+
+// ═══════════════════════════════ 8b. ТАБЛИЦА MTF BIAS (общее настроение) ═══════════════════════════════
+var table biasTbl = na
+if showBiasTbl and barstate.islast
+    if not na(biasTbl)
+        table.delete(biasTbl)
+    biasTbl := table.new(getTablePos(biasPos), 6, 2, bgcolor = color.new(#131722, 15), border_color = color.new(color.gray, 50), border_width = 1)
+    table.cell(biasTbl, 0, 0, "MTF Bias [DR: " + f_tfName(htf) + "]", text_color = color.white, text_size = size.small, bgcolor = color.new(#2a2e39, 0))
+    table.merge_cells(biasTbl, 0, 0, 5, 0)
+    table.cell(biasTbl, 0, 1, "TΦ Bias", text_color = color.silver, text_size = size.small)
+    f_biasCell(biasTbl, 1, tfT1, biasT1)
+    f_biasCell(biasTbl, 2, tfT2, biasT2)
+    f_biasCell(biasTbl, 3, tfT3, biasT3)
+    f_biasCell(biasTbl, 4, tfT4, biasT4)
+    f_biasCell(biasTbl, 5, tfT5, biasT5)
 
 // ═══════════════════════════════ 9. СТАТИЧНЫЙ ВХОД 1.6R (метод 2) ═══════════════════════════════
 if showStaticR and trend != 0 and tgtConf and not na(drH) and not na(drL) and drH > drL
