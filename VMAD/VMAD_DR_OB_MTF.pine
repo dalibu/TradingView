@@ -23,11 +23,13 @@ useInternalMss = input.bool(false, "Внутренний MSS по пулбэк-�
 GT = "Ордер-блок и сделка (ТФ графика)"
 showOB    = input.bool(true, "Показывать валидные Ордер-блоки", group=GT)
 obMode    = input.string("Одна свеча", "Режим построения OB", options=["Одна свеча", "Серия свечей"], group=GT, tooltip="Методичка: блок — последняя встречная свеча. «Серия» расширяет блок до 3 подряд идущих встречных свечей.")
+obBound   = input.string("С тенями до сигнальной свечи", "Границы ордер-блока", options=["Только встречная свеча", "С тенями до сигнальной свечи"], group=GT, tooltip="Схема методички (стр. 11): нижняя граница лонгового блока доходит до тени свечи, снявшей внутреннюю ликвидность (для шорта — верхняя граница до верхней тени). «Только встречная свеча» — прежний вариант.")
 showTrade = input.bool(true, "Показывать позицию (линии Entry / TP / SL)", group=GT)
-entryMode = input.string("Лимитка (0.5 OB)", "Точка входа", options=["Лимитка (0.5 OB)", "По рынку (Close)"], group=GT)
+entryMode = input.string("Лимитка (край ОБ)", "Точка входа", options=["Лимитка (край ОБ)", "Лимитка (0.5 ОБ)", "По рынку (Close)"], group=GT, tooltip="Край ОБ — как на схеме методички (стр. 11): лонг от верхней границы блока, шорт от нижней.")
 stopMode  = input.string("За границу DR", "Стоп", options=["За границу DR", "Под ордер-блок"], group=GT, tooltip="Текст методички (стр. 11 и 12): стоп за границу диапазона. Схема на стр. 11 показывает стоп под ОБ. Выберите вариант.")
-bufATR    = input.float(0.1, "Буфер стопа, ATR(14) ТФ графика", minval=0.0, step=0.05, group=GT)
-minRR     = input.float(1.0, "Минимальный R:R для входа", minval=0.5, maxval=5.0, step=0.1, group=GT)
+bufATR    = input.float(0.1, "Буфер стопа за границей DR, ATR(14)", minval=0.0, step=0.05, group=GT)
+bufOBATR  = input.float(0.1, "Буфер стопа за границей ордер-блока, ATR(14)", minval=0.0, step=0.05, group=GT, tooltip="Используется при стопе «Под ордер-блок». Блок теперь включает тень сигнальной свечи, поэтому стоп встаёт за неё.")
+minRR     = input.float(1.0, "Минимальный R:R для входа", minval=0.5, maxval=5.0, step=0.1, group=GT, tooltip="Сигнал с RR ниже минимума позиции не создаёт. Причина последнего сигнала видна в debug-таблице, строка «Сигнал ОБ».")
 onlyLastTrade = input.bool(true, "Показывать только последнюю позицию", group=GT)
 showStaticR   = input.bool(false, "Показывать уровень статичного входа 1.6R (метод 2)", group=GT)
 
@@ -96,6 +98,10 @@ var int   cntCancE = 0
 var int   cntCancT2 = 0
 var int   cntCancT1 = 0
 var int   cntCancDR = 0
+var int   cntRejRR = 0
+var int   cntRejEp = 0
+var int   lastSigT = na
+var string lastSigTxt = "—"
 var int   cntWarn = 0
 var int   cntEarly = 0
 var int   cntClosed = 0
@@ -269,6 +275,9 @@ f_biasCell(table t, int col, string tf, int b) =>
     color tc = b == 1 ? color.rgb(38, 166, 154) : b == -1 ? color.rgb(239, 83, 80) : color.gray
     table.cell(t, col, 1, f_tfName(tf) + " " + f_arrow(b), text_color = tc, text_size = size.small, bgcolor = isF ? color.new(color.yellow, 85) : na)
 
+f_sigTxt(int code, float rr, string cx) =>
+    code == 1 ? "сделка нарисована" : code == 2 ? "серая: " + cx : code == 3 ? "эпоха DR уже занята" : code == 4 ? "RR " + str.tostring(rr, "#.##") + " < мин " + str.tostring(minRR, "#.#") : code == 5 ? "некорректная геометрия" : "не нарисована"
+
 f_addShadow(float e, float sl, bool isLong, int slFrom, int tpFrom) =>
     array.push(shEntry, e)
     array.push(shSl, sl)
@@ -361,16 +370,23 @@ updateActiveDR(int sT, float top, float bot, bool isNew) =>
                 label.set_xy(array.last(drStartLbs), safeT, top)
                 label.set_xy(array.last(drEndLbs), time, top)
 
-// Возвращает true, если позиция нарисована (одна валидная позиция на «эпоху» DR).
-// cxTxt != "" — позиция сразу рисуется серой как ОТМЕНЁННАЯ с указанной причиной.
+// Коды: 0 — не нарисована, 1 — рабочая позиция, 2 — серая (контекст против), 3 — эпоха DR занята,
+// 4 — RR ниже минимума, 5 — некорректная геометрия (стоп/вход/цель).
+// Рабочая позиция занимает эпоху DR (одна на эпоху); отклонённые и серые эпоху не занимают.
 drawTradeSetup(int x1, float entry, float sl, float tp, bool isLong, string cxTxt) =>
-    bool created = false
+    int created = 0
+    if showTrade and epoch == lastTradeEpoch and not na(entry) and not na(sl) and not na(tp)
+        created := 3
     if showTrade and epoch != lastTradeEpoch and not na(entry) and not na(sl) and not na(tp)
         float risk   = math.abs(entry - sl)
         float reward = math.abs(tp - entry)
         float rr     = risk > 0 ? reward / risk : 0.0
         bool geomOk  = isLong ? (tp > entry and entry > sl) : (tp < entry and entry < sl)
-        if rr >= minRR and geomOk
+        if not geomOk
+            created := 5
+        else if rr < minRR
+            created := 4
+        if geomOk and rr >= minRR
             bool cx = cxTxt != ""
             int endX = x1 + 6
             string dirStr = isLong ? "LONG" : "SHORT"
@@ -434,7 +450,7 @@ drawTradeSetup(int x1, float entry, float sl, float tp, bool isLong, string cxTx
                 array.remove(tradeWarn, rm)
                 array.remove(tradeM1, rm)
                 array.remove(tradeM2, rm)
-            created := true
+            created := cx ? 2 : 1
     created
 
 addFrac(int x, float y, string txt, color col) =>
@@ -893,7 +909,8 @@ if isSwL
 // ═══════════════════════════════ 6. ОРДЕР-БЛОКИ НА ТФ ГРАФИКА (в зоне DR старшего ТФ) ═══════════════════════════════
 // Валидный ОБ: DR сформирован (цель = фрактал), был ребаланс 0.5, база сняла ликвидность (если включено),
 // блок целиком в нужной половине (лонг — дисконт, шорт — премиум) и снял внутреннюю ликвидность.
-float buf = bufATR * atrC
+float buf   = bufATR * atrC
+float bufOB = bufOBATR * atrC
 if showOB and trend != 0 and not na(drH) and not na(drL) and drH > drL
     float eqC = (drH + drL) / 2.0
     bool gate = tgtConf and rebalOK and (not reqSweep or baseSwept)
@@ -916,6 +933,9 @@ if showOB and trend != 0 and not na(drH) and not na(drL) and drH > drL
                         obOff := kFound + m
                     else
                         break
+            if obBound == "С тенями до сигнальной свечи"
+                for j = 0 to kFound - 1
+                    obBot := math.min(obBot, low[j])
             int  obX = bar_index - obOff
             int  obT = time[obOff]
             bool inDiscount = obTop <= eqC
@@ -935,11 +955,18 @@ if showOB and trend != 0 and not na(drH) and not na(drL) and drH > drL
                 int ctxL = f_ctxCode(1, bias1, bias2, earlyBroken)
                 color obColL = ctxL == 0 ? cBull : color.gray
                 array.push(obB, box.new(obX, obTop, bar_index + 6, obBot, border_color = obColL, bgcolor = color.new(obColL, 75), text = ctxL == 0 ? "OB" : "OB ✗", text_color = obColL, text_size = size.tiny))
-                float bullEnt = entryMode == "По рынку (Close)" ? close : (obTop + obBot) / 2.0
-                float bullSl  = stopMode == "За границу DR" ? drL - buf : obBot - buf
+                float bullEnt = entryMode == "По рынку (Close)" ? close : (entryMode == "Лимитка (край ОБ)" ? obTop : (obTop + obBot) / 2.0)
+                float bullSl  = stopMode == "За границу DR" ? drL - buf : obBot - bufOB
                 if entryMode == "По рынку (Close)" or bullEnt < close
-                    bool okL = drawTradeSetup(bar_index, bullEnt, bullSl, drH, true, f_reasonTxt(ctxL, tfName1, tfName2))
-                    if okL
+                    int stL = drawTradeSetup(bar_index, bullEnt, bullSl, drH, true, f_reasonTxt(ctxL, tfName1, tfName2))
+                    float rrCL = bullEnt != bullSl ? math.abs(drH - bullEnt) / math.abs(bullEnt - bullSl) : 0.0
+                    lastSigT := time
+                    lastSigTxt := "LONG: " + f_sigTxt(stL, rrCL, f_reasonTxt(ctxL, tfName1, tfName2))
+                    if stL == 3
+                        cntRejEp += 1
+                    else if stL == 4
+                        cntRejRR += 1
+                    if stL == 1 or stL == 2
                         if ctxL == 0
                             lastTradeEpoch := epoch
                             if entryMode == "По рынку (Close)"
@@ -953,6 +980,9 @@ if showOB and trend != 0 and not na(drH) and not na(drL) and drH > drL
                             cntCancT2 += 1
                         else
                             cntCancT1 += 1
+                else
+                    lastSigT := time
+                    lastSigTxt := "LONG: лимит выше цены (вход невозможен)"
 
     if trend == -1 and close < open
         int kFoundS = na
@@ -972,6 +1002,9 @@ if showOB and trend != 0 and not na(drH) and not na(drL) and drH > drL
                         obOffS := kFoundS + m
                     else
                         break
+            if obBound == "С тенями до сигнальной свечи"
+                for j = 0 to kFoundS - 1
+                    obTopS := math.max(obTopS, high[j])
             int  obXS = bar_index - obOffS
             int  obTS = time[obOffS]
             bool inPremium = obBotS >= eqC
@@ -991,11 +1024,18 @@ if showOB and trend != 0 and not na(drH) and not na(drL) and drH > drL
                 int ctxS = f_ctxCode(-1, bias1, bias2, earlyBroken)
                 color obColS = ctxS == 0 ? cBear : color.gray
                 array.push(obB, box.new(obXS, obTopS, bar_index + 6, obBotS, border_color = obColS, bgcolor = color.new(obColS, 75), text = ctxS == 0 ? "OB" : "OB ✗", text_color = obColS, text_size = size.tiny))
-                float bearEnt = entryMode == "По рынку (Close)" ? close : (obTopS + obBotS) / 2.0
-                float bearSl  = stopMode == "За границу DR" ? drH + buf : obTopS + buf
+                float bearEnt = entryMode == "По рынку (Close)" ? close : (entryMode == "Лимитка (край ОБ)" ? obBotS : (obTopS + obBotS) / 2.0)
+                float bearSl  = stopMode == "За границу DR" ? drH + buf : obTopS + bufOB
                 if entryMode == "По рынку (Close)" or bearEnt > close
-                    bool okS = drawTradeSetup(bar_index, bearEnt, bearSl, drL, false, f_reasonTxt(ctxS, tfName1, tfName2))
-                    if okS
+                    int stS = drawTradeSetup(bar_index, bearEnt, bearSl, drL, false, f_reasonTxt(ctxS, tfName1, tfName2))
+                    float rrCS = bearEnt != bearSl ? math.abs(drL - bearEnt) / math.abs(bearEnt - bearSl) : 0.0
+                    lastSigT := time
+                    lastSigTxt := "SHORT: " + f_sigTxt(stS, rrCS, f_reasonTxt(ctxS, tfName1, tfName2))
+                    if stS == 3
+                        cntRejEp += 1
+                    else if stS == 4
+                        cntRejRR += 1
+                    if stS == 1 or stS == 2
                         if ctxS == 0
                             lastTradeEpoch := epoch
                             if entryMode == "По рынку (Close)"
@@ -1009,6 +1049,9 @@ if showOB and trend != 0 and not na(drH) and not na(drL) and drH > drL
                             cntCancT2 += 1
                         else
                             cntCancT1 += 1
+                else
+                    lastSigT := time
+                    lastSigTxt := "SHORT: лимит ниже цены (вход невозможен)"
 
 if array.size(obB) > maxDRs
     box.delete(array.shift(obB))
@@ -1196,7 +1239,7 @@ var table dbgTbl = na
 if showDebug and barstate.islast
     if not na(dbgTbl)
         table.delete(dbgTbl)
-    dbgTbl := table.new(getTablePos(debugPos), 2, 18, bgcolor = color.new(#131722, 15), border_color = color.new(color.gray, 50), border_width = 1)
+    dbgTbl := table.new(getTablePos(debugPos), 2, 20, bgcolor = color.new(#131722, 15), border_color = color.new(color.gray, 50), border_width = 1)
 
     string trTxt = trend == 1 ? "БЫЧИЙ (Лонг)" : trend == -1 ? "МЕДВЕЖИЙ (Шорт)" : "ОЖИДАНИЕ"
     color  trCol = trend == 1 ? cBull : trend == -1 ? cBear : color.gray
@@ -1280,6 +1323,12 @@ if showDebug and barstate.islast
 
     table.cell(dbgTbl, 0, 17, "Ранних сломов DR:", text_color = color.silver, text_size = size.tiny, text_halign = text.align_left)
     table.cell(dbgTbl, 1, 17, str.tostring(cntEarly), text_color = color.white, text_size = size.tiny, text_halign = text.align_right)
+
+    table.cell(dbgTbl, 0, 18, "Сигнал ОБ " + fmtTime(lastSigT) + ":", text_color = color.silver, text_size = size.tiny, text_halign = text.align_left)
+    table.cell(dbgTbl, 1, 18, lastSigTxt, text_color = color.white, text_size = size.tiny, text_halign = text.align_right)
+
+    table.cell(dbgTbl, 0, 19, "Отклонено: RR / эпоха занята:", text_color = color.silver, text_size = size.tiny, text_halign = text.align_left)
+    table.cell(dbgTbl, 1, 19, str.tostring(cntRejRR) + " / " + str.tostring(cntRejEp), text_color = color.white, text_size = size.tiny, text_halign = text.align_right)
 
 
 // ═══════════════════════════════ 8a. ТАБЛИЦА СТАТИСТИКИ ═══════════════════════════════
